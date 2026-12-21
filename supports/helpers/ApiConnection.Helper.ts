@@ -20,11 +20,11 @@ export function apiPut<T>(url: string, id: number, request: T, abortSignal: Abor
     return processRequest(url + '/' + id, ApiMethodsEnum.Put, abortSignal, JSON.stringify(request), null, showDefaultMsg);
 }
 
-export function apiDelete<bool>(url: string, id: number, abortSignal: AbortSignal, showDefaultMsg: boolean = null): Promise<bool> {
+export function apiDelete<bool>(url: string, id: number, abortSignal: AbortSignal, showDefaultMsg: boolean | null = null): Promise<bool> {
     return processRequest(url + '/' + id, ApiMethodsEnum.Delete, abortSignal, null, null, showDefaultMsg);
 }
 
-async function processRequest(url: string, method: ApiMethodsEnum, abortSignal: AbortSignal, jsonRequest?: string, queryString?: string, showDefaultMsg?: boolean) {
+async function processRequest(url: string, method: ApiMethodsEnum, abortSignal: AbortSignal, jsonRequest?: string | null, queryString?: string | null, showDefaultMsg?: boolean | null) {
     const baseUrl = getApiBaseUrl();
     if (baseUrl === null) {
         throw new Error(API_URL_MISSING_MESSAGE);
@@ -92,7 +92,7 @@ function processServerCommunicationError(err: any, message: string = "Server com
 }
 
 function processWarning(err: any, message: string = "Warning") {
-    err.json().then(serverMessage => {
+    err.json().then((serverMessage: any) => {
         let warningMessage: string = JSON.parse(serverMessage) ? JSON.parse(serverMessage) : message;
         console.log("⚠️ " + warningMessage);
     }).catch(() => processServerCommunicationError(err));
