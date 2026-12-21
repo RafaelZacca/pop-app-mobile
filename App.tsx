@@ -12,6 +12,7 @@ import login from './services/Auth.Service';
 import UserModel from './models/User.Model';
 import * as ExpoConstants from 'expo-constants';
 import { RootStackParamList } from './types';
+import { logApiDiagnostics } from './supports/helpers/ApiConnection.Helper';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -35,6 +36,7 @@ const App = () => {
       }
     };
 
+    logApiDiagnostics();
     authenticate();
     LogBox.ignoreAllLogs();
 

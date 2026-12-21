@@ -24,6 +24,30 @@ export function apiDelete<bool>(url: string, id: number, abortSignal: AbortSigna
     return processRequest(url + '/' + id, ApiMethodsEnum.Delete, abortSignal, null, null, showDefaultMsg);
 }
 
+export async function logApiDiagnostics(): Promise<void> {
+    const baseUrl = getApiBaseUrl();
+    if (baseUrl === null) {
+        console.error('[API] ' + API_URL_MISSING_MESSAGE);
+        return;
+    }
+
+    if (__DEV__) {
+        const healthUrl = baseUrl + '/health';
+        const abortController = new AbortController();
+        const timeout = setTimeout(() => abortController.abort(), 5000);
+        try {
+            const response = await fetch(healthUrl, { signal: abortController.signal });
+            console.log('[API] base URL ' + baseUrl + ' | GET ' + healthUrl + ' -> ' + response.status);
+        }
+        catch (error: any) {
+            console.log('[API] base URL ' + baseUrl + ' | GET ' + healthUrl + ' -> network error: ' + (error?.message ?? error));
+        }
+        finally {
+            clearTimeout(timeout);
+        }
+    }
+}
+
 async function processRequest(url: string, method: ApiMethodsEnum, abortSignal: AbortSignal, jsonRequest?: string | null, queryString?: string | null, showDefaultMsg?: boolean | null) {
     const baseUrl = getApiBaseUrl();
     if (baseUrl === null) {
@@ -58,6 +82,19 @@ async function processRequest(url: string, method: ApiMethodsEnum, abortSignal: 
     let requestUrl = queryString ? baseUrl + url + '?' + queryString : baseUrl + url
 
     return fetch(requestUrl, requestOptions)
+        .then(
+            (response) => {
+                if (__DEV__) {
+                    console.log('[API] ' + method + ' ' + requestUrl + ' -> ' + response.status);
+                }
+                return response;
+            },
+            (error) => {
+                if (__DEV__) {
+                    console.log('[API] ' + method + ' ' + requestUrl + ' -> network error: ' + (error?.message ?? error));
+                }
+                throw error;
+            })
         .then((response) => {
             if (!response.ok) {
                 throw response;
