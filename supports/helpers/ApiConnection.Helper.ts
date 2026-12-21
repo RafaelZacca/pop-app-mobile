@@ -1,5 +1,12 @@
 import { ApiMethodsEnum } from '../enums/ApiMethods.Enum';
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+import { API_URL_MISSING_MESSAGE, resolveApiBaseUrl } from './ApiUrl.Helper';
+
+// Keep the literal dotted access: Expo only inlines process.env.EXPO_PUBLIC_* member expressions.
+export function getApiBaseUrl(): string | null {
+    return resolveApiBaseUrl(process.env.EXPO_PUBLIC_API_URL, Platform.OS, __DEV__);
+}
 
 export function apiGet<T>(url: string, abortSignal: AbortSignal, queryString?: string, showDefaultMsg?: boolean): Promise<T> {
     return processRequest(url, ApiMethodsEnum.Get, abortSignal, null, queryString, showDefaultMsg);
@@ -18,7 +25,10 @@ export function apiDelete<bool>(url: string, id: number, abortSignal: AbortSigna
 }
 
 async function processRequest(url: string, method: ApiMethodsEnum, abortSignal: AbortSignal, jsonRequest?: string, queryString?: string, showDefaultMsg?: boolean) {
-    const baseUrl = process.env.API_URL;
+    const baseUrl = getApiBaseUrl();
+    if (baseUrl === null) {
+        throw new Error(API_URL_MISSING_MESSAGE);
+    }
 
     const token = await SecureStore.getItemAsync('token');
     let requestHeaders: HeadersInit;
