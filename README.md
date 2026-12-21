@@ -21,8 +21,8 @@ The App follows this design (also built by me) that was used to guide the develo
 
 ### 1. Install requirements
 
-- [Node.js ≥ 18](https://nodejs.org/en/download/)
-- [Expo CLI](https://docs.expo.dev/get-started/installation/)
+- [nvm](https://github.com/nvm-sh/nvm) (the Node version is pinned in `.nvmrc`)
+- [Expo Go](https://expo.dev/go) for SDK 52 on the Android emulator, iOS simulator or a device
 
 ### 2. Clone the project
 ```bash
@@ -32,7 +32,8 @@ cd PopApp-Mobile
 
 ### 3. Install dependencies
 ```bash
-npm install
+nvm use        # selects the Node version from .nvmrc (run `nvm install` first if it is missing)
+npm ci
 ```
 
 ---
@@ -47,18 +48,71 @@ npx expo start
 Then press:
 - `a` to open on Android
 - `i` to open on iOS (macOS only)
-- `w` to open in browser
+
+Web is not supported yet (PAM-003).
+
+### Unit tests
+
+The API URL resolver has unit tests that run with Node's built-in test runner (no extra dependencies):
+```bash
+node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test supports/helpers/ApiUrl.Helper.test.mjs
+```
+
+---
+
+## 🔌 Running against the local API
+
+### 1. Start pop-app-api
+
+Run the backend locally with Docker Compose, as described in the [pop-app-api README](https://github.com/RafaelZacca/pop-app-api#readme):
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+The API listens on port `5080` of your Mac (`curl http://localhost:5080/health` should print `Healthy`).
+
+### 2. Start the app
+
+In development the app picks a default API URL for each target, so no configuration is needed on the emulator or simulator:
+
+| Target | API base URL used | Why |
+|---|---|---|
+| Android emulator | `http://10.0.2.2:5080` | on Android, `localhost` is the emulator itself; `10.0.2.2` is the Mac |
+| iOS simulator | `http://localhost:5080` | the simulator shares the Mac's network stack |
+| Physical device (same Wi-Fi) | set `EXPO_PUBLIC_API_URL` (see below) | the device needs the Mac's LAN IP |
+
+### 3. Physical devices or a custom host
+
+1. Connect the device to the same Wi-Fi network as your Mac.
+2. Find the Mac's LAN IP: `ipconfig getifaddr en0`
+3. Create a `.env.local` file (git-ignored) in the project root:
+   ```
+   EXPO_PUBLIC_API_URL=http://<LAN IP>:5080
+   ```
+4. Restart Metro with a cleared cache so the value is picked up: `npx expo start -c`
+
+`EXPO_PUBLIC_API_URL` always wins over the platform defaults. Trailing slashes are ignored.
+
+### 4. Check the connection
+
+In development, the Metro terminal shows the resolved URL and the API's health on startup, then one line per request:
+```
+[API] base URL http://10.0.2.2:5080 | GET http://10.0.2.2:5080/health -> 200
+[API] POST http://10.0.2.2:5080/recognitions -> 401
+```
+`-> network error: ...` instead of a status code means the app can't reach the API: check that the stack is running, the port, and (on a device) the LAN IP and Wi-Fi.
+
+In production mode (`npx expo start --no-dev --minify` or a build) there are no defaults and these lines are not printed: `EXPO_PUBLIC_API_URL` must be set, otherwise the app logs a single configuration error.
 
 ---
 
 ## 🌐 API References
 
-This project requires the [PopApp Backend API](https://github.com/RafaelZacca/PopApp-API.git) to work correctly.
+This project requires the [PopApp Backend API](https://github.com/RafaelZacca/pop-app-api) to work correctly.
 
 To set up the backend:
-- Clone: `https://github.com/RafaelZacca/PopApp-API.git`
-- Follow the backend README to run it locally
-- Ensure CORS is enabled and both projects are aligned
+- Clone: `https://github.com/RafaelZacca/pop-app-api.git`
+- Follow the backend README to run it locally (see [Running against the local API](#-running-against-the-local-api))
 
 ---
 
@@ -112,8 +166,8 @@ npx expo start --no-dev --minify
 ├── App.tsx               # Entry point
 ├── app.json              # Expo config (includes icon + splash)
 ├── tsconfig.json         # TypeScript config
-├── .env.development      # Environment variables for dev
-├── .env.production       # Environment variables for prod
+├── .env.local            # (git-ignored) optional EXPO_PUBLIC_API_URL override
+├── .nvmrc                # Node version for nvm
 ├── types                 # For navigation
 └── README.md             # You’re here
 ```
