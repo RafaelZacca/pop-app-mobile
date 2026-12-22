@@ -57,7 +57,7 @@ const HomePage: React.FC = () => {
             <View style={styles.bottomBody}>
               <ButtonControl onPress={start} style={styles.letsStartTouchable}>
                 <View style={styles.letsStartButton}>
-                  <Text style={styles.letsStartButtonText}>ESCUCHAR</Text>
+                  <Text style={styles.letsStartButtonText}>Escuchar</Text>
                 </View>
               </ButtonControl>
             </View>

@@ -74,7 +74,7 @@ const SongPage: React.FC = () => {
               <BouncingUpControl style={styles.bouncingControl}>
                 <Image style={styles.bouncingIcon} source={require('./../resources/images/up_arrow.png')} />
               </BouncingUpControl>
-              <Text style={styles.recommendationsText}>RECOMENDACIONES</Text>
+              <Text style={styles.recommendationsText}>Recomendaciones</Text>
             </View>
           </FlingGestureHandler>
         </View>
