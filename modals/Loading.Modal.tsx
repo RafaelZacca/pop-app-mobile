@@ -11,16 +11,10 @@ import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types';
 import {
-  RECORDING_DURATION_MS,
-  RETRY_PAUSE_MS,
-  type RecognitionFailure,
+  type ClipRecorder,
+  type ListenRunEffects,
   type RecognitionFailureKind,
-  classifyRecognitionError,
-  describeErrorName,
-  formatAttemptFailedLine,
-  formatRecordingStoppedLine,
-  formatStoppedLine,
-  nextStep,
+  runListen,
   waitUnlessAborted,
 } from '../supports/helpers/RecognitionOutcome.Helper';
 import { authenticate } from '../supports/helpers/Authentication.Helper';
@@ -52,9 +46,37 @@ const AudioOptions: Audio.RecordingOptions = {
   };
   
 
-type RecordedClip = { base64: string };
-type RecordingFailure = { kind: RecognitionFailureKind; reason: string };
-type SendResult = { song: SongModel } | { failure: RecognitionFailure };
+// The microphone, as the listen run uses it (see runListen).
+const clipRecorder: ClipRecorder = {
+  requestPermission: async () => {
+    const permission = await Audio.requestPermissionsAsync();
+    return permission.granted;
+  },
+  setAudioMode: () =>
+    Audio.setAudioModeAsync({
+      allowsRecordingIOS: true,
+      playsInSilentModeIOS: true,
+    }),
+  createRecording: () => {
+    const recording = new Audio.Recording();
+    return {
+      prepare: async () => {
+        await recording.prepareToRecordAsync(AudioOptions);
+      },
+      start: async () => {
+        await recording.startAsync();
+      },
+      stopAndUnload: async () => {
+        await recording.stopAndUnloadAsync();
+      },
+      readBase64: () => {
+        const uri = recording.getURI();
+        if (!uri) throw new Error('Recording URI is null');
+        return FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+      },
+    };
+  },
+};
 
 const LoadingModal: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'LoadingModal'>>();
@@ -65,148 +87,33 @@ const LoadingModal: React.FC = () => {
   useEffect(() => {
     listen();
 
-    // Aborting ends the run; recordClip then releases the recording it made.
+    // Aborting ends the run, which releases the recording in progress.
     return () => abortControllerRef.current.abort();
   }, []);
 
-  // One listen run: records and sends clips until a song is recognised or a failure ends
-  // the run (see nextStep). Closing the modal aborts the signal, which ends the run at its
-  // next step without uploading, logging or changing state.
+  const effects: ListenRunEffects<SongModel> = {
+    record: clipRecorder,
+    upload: (base64, signal) => sendMusicAndRecognizeSong({ base64 } as RecognitionModel, signal),
+    authenticate: (signal) => authenticate(signal),
+    wait: waitUnlessAborted,
+    navigate: (song) => navigation.navigate('SongPage', song),
+    setFailure,
+    log: {
+      retry: (line) => {
+        if (__DEV__) console.log(line);
+      },
+      stop: (line) => console.warn(line),
+    },
+  };
+
+  // Starts a listen run (see runListen), unless one is already running.
   const listen = async () => {
     if (listeningRef.current) return;
     listeningRef.current = true;
-    setFailure(null);
-
-    const signal = abortControllerRef.current.signal;
-    let attempt = 1;
-    let sessionRenewed = false;
     try {
-      while (true) {
-        const clip = await recordClip(signal);
-        if (signal.aborted || clip === null) return;
-        if ('reason' in clip) {
-          console.warn(formatRecordingStoppedLine(attempt, clip.reason));
-          setFailure(clip.kind);
-          return;
-        }
-
-        let result = await sendRecording(clip.base64, signal);
-        if (signal.aborted) return;
-        if ('failure' in result && nextStep(result.failure.kind, attempt, sessionRenewed) === 'renewSession') {
-          // The session was rejected: sign in again once in this run and resend the same
-          // recording, without recording again and without using up an attempt.
-          if (__DEV__) {
-            console.log(formatAttemptFailedLine(attempt, result.failure.description, 'renewSession'));
-          }
-          await authenticate(signal);
-          if (signal.aborted) return;
-          sessionRenewed = true;
-          result = await sendRecording(clip.base64, signal);
-          if (signal.aborted) return;
-        }
-        if ('song' in result) {
-          navigation.navigate('SongPage', result.song);
-          return;
-        }
-
-        const step = nextStep(result.failure.kind, attempt, sessionRenewed);
-        if (step !== 'listenAgain') {
-          console.warn(formatStoppedLine(attempt, result.failure.description));
-          setFailure(result.failure.kind);
-          return;
-        }
-
-        if (__DEV__) {
-          console.log(formatAttemptFailedLine(attempt, result.failure.description, step));
-        }
-        await waitUnlessAborted(RETRY_PAUSE_MS, signal);
-        attempt++;
-      }
-    } catch (error) {
-      if (signal.aborted) return;
-      console.warn(formatStoppedLine(attempt, classifyRecognitionError(error).description));
-      setFailure('other');
+      await runListen(effects, abortControllerRef.current.signal);
     } finally {
       listeningRef.current = false;
-    }
-  };
-
-  // Records one clip. A denied permission or a recording that can't start is a microphone
-  // failure; a finished recording that can't be read is any other failure. Returns null
-  // when the modal was closed. This function is the only owner of the recording it makes
-  // and releases it exactly once on every path out (expo-av allows only one prepared
-  // recording at a time).
-  const recordClip = async (signal: AbortSignal): Promise<RecordedClip | RecordingFailure | null> => {
-    let recording: Audio.Recording | null = null;
-    let released = false;
-    const release = async () => {
-      if (recording === null || released) return;
-      released = true;
-      await recording.stopAndUnloadAsync();
-    };
-    // Stops and unloads without uploading, for the paths that give the recording up.
-    const releaseQuietly = () => {
-      release().catch(() => {});
-    };
-
-    try {
-      const permission = await Audio.requestPermissionsAsync();
-      if (signal.aborted) return null;
-      if (!permission.granted) {
-        return { kind: 'microphone', reason: 'microphone permission denied' };
-      }
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
-      });
-      if (signal.aborted) return null;
-
-      recording = new Audio.Recording();
-      await recording.prepareToRecordAsync(AudioOptions);
-      if (signal.aborted) {
-        releaseQuietly();
-        return null;
-      }
-      await recording.startAsync();
-      if (signal.aborted) {
-        releaseQuietly();
-        return null;
-      }
-    } catch (error) {
-      releaseQuietly();
-      if (signal.aborted) return null;
-      return { kind: 'microphone', reason: 'recording could not start (' + describeErrorName(error) + ')' };
-    }
-
-    try {
-      await waitUnlessAborted(RECORDING_DURATION_MS, signal);
-    } catch {
-      releaseQuietly();
-      return null;
-    }
-
-    try {
-      await release();
-      if (signal.aborted) return null;
-
-      const uri = recording.getURI();
-      if (!uri) throw new Error('Recording URI is null');
-
-      const base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
-      if (signal.aborted) return null;
-      return { base64 };
-    } catch (error) {
-      if (signal.aborted) return null;
-      return { kind: 'other', reason: 'recording could not be read (' + describeErrorName(error) + ')' };
-    }
-  };
-
-  const sendRecording = async (base64: string, signal: AbortSignal): Promise<SendResult> => {
-    try {
-      const song = await sendMusicAndRecognizeSong({ base64 } as RecognitionModel, signal);
-      return { song };
-    } catch (error) {
-      return { failure: classifyRecognitionError(error) };
     }
   };
 

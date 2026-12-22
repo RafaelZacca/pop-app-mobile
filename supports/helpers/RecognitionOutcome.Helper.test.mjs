@@ -14,6 +14,7 @@ import {
     formatRecordingStoppedLine,
     describeErrorName,
     waitUnlessAborted,
+    runListen,
 } from './RecognitionOutcome.Helper.ts';
 import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../constants/RecognitionErrors.Constant.ts';
 
@@ -99,35 +100,249 @@ test('service, request, network and microphone failures stop at once', () => {
     }
 });
 
-// Plays a scripted list of failures through nextStep the way the modal's listen run does.
-function simulateRun(kinds) {
-    let attempt = 1;
-    let sessionRenewed = false;
-    let requests = 0;
-    for (const kind of kinds) {
-        requests++;
-        const step = nextStep(kind, attempt, sessionRenewed);
-        if (step === 'stop') {
-            return { requests, attempt, lastKind: kind };
+// Fake side effects for runListen. Every call is recorded in `calls`, in order. `uploads`
+// scripts what each upload does: a status (rejects with a Response, like apiPost), 'song'
+// (resolves), or an Error to reject with. `abortAt` aborts the run while that effect is
+// in progress (for example 'upload:2' aborts during the second upload). An aborted upload
+// rejects with an AbortError, like fetch, unless `answerAfterAbort` (a response that was
+// already on its way).
+function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null, authenticateError = null, answerAfterAbort = false } = {}) {
+    const controller = new AbortController();
+    const calls = [];
+    const recordings = [];
+    const failures = [];
+    const lines = { retry: [], stop: [] };
+    const counts = {};
+    // Records the call and aborts if this is the step to abort at.
+    const step = (name) => {
+        counts[name] = (counts[name] ?? 0) + 1;
+        calls.push(name);
+        if (abortAt === name || abortAt === name + ':' + counts[name]) {
+            controller.abort();
         }
-        if (step === 'renewSession') {
-            sessionRenewed = true;
-        }
-        else {
-            attempt++;
-        }
-    }
-    return { requests, attempt, lastKind: null };
+    };
+    const maybeFail = async (name) => {
+        if (failAt[name]) throw failAt[name];
+    };
+    const effects = {
+        record: {
+            requestPermission: async () => { step('permission'); await maybeFail('permission'); return permission; },
+            setAudioMode: async () => { step('audioMode'); await maybeFail('audioMode'); },
+            createRecording: () => {
+                const recording = { id: recordings.length + 1, stops: 0 };
+                recordings.push(recording);
+                return {
+                    prepare: async () => { step('prepare'); await maybeFail('prepare'); },
+                    start: async () => { step('start'); await maybeFail('start'); },
+                    stopAndUnload: async () => { recording.stops++; step('stop'); await maybeFail('stop'); },
+                    readBase64: async () => { step('read'); await maybeFail('read'); return 'clip-' + recording.id; },
+                };
+            },
+        },
+        upload: async (base64, signal) => {
+            step('upload');
+            calls[calls.length - 1] = 'upload ' + base64;
+            const outcome = uploads.shift();
+            if (signal.aborted && !answerAfterAbort) {
+                throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+            }
+            if (outcome === 'song') return { title: 'Song' };
+            if (typeof outcome === 'number') throw new Response(null, { status: outcome });
+            throw outcome ?? new Error('no scripted upload left');
+        },
+        authenticate: async () => {
+            step('authenticate');
+            if (authenticateError) throw authenticateError;
+        },
+        wait: async (ms, signal) => {
+            step('wait ' + ms);
+            if (signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+        },
+        navigate: (song) => calls.push('navigate ' + song.title),
+        setFailure: (kind) => failures.push(kind),
+        log: {
+            retry: (line) => lines.retry.push(line),
+            stop: (line) => lines.stop.push(line),
+        },
+    };
+    return {
+        run: () => runListen(effects, controller.signal),
+        calls, recordings, failures, lines,
+        // Each recording that was made was stopped and unloaded exactly once.
+        assertEachRecordingReleasedOnce() {
+            for (const recording of recordings) {
+                assert.equal(recording.stops, 1, 'recording ' + recording.id + ' stopped ' + recording.stops + ' times');
+            }
+        },
+    };
 }
 
-test('a mix of 404 and 422 shares one cap and keeps the last kind', () => {
-    assert.deepEqual(simulateRun(['noMatch', 'unusableAudio', 'noMatch', 'noMatch']), { requests: 3, attempt: 3, lastKind: 'noMatch' });
-    assert.deepEqual(simulateRun(['noMatch', 'noMatch', 'unusableAudio', 'noMatch']), { requests: 3, attempt: 3, lastKind: 'unusableAudio' });
+// The calls of one successful recording that ends with sending it.
+const RECORD = (n) => ['permission', 'audioMode', 'prepare', 'start', 'wait 20000', 'stop', 'read', 'upload clip-' + n];
+
+test('runListen: a recognised song navigates after one request and logs nothing', async () => {
+    const run = fakeRun({ uploads: ['song'] });
+    await run.run();
+    assert.deepEqual(run.calls, [...RECORD(1), 'navigate Song']);
+    assert.deepEqual(run.failures, [null]);
+    assert.deepEqual(run.lines, { retry: [], stop: [] });
+    run.assertEachRecordingReleasedOnce();
 });
 
-test('a session renewal resends without using up an attempt', () => {
-    assert.deepEqual(simulateRun(['unauthorized', 'noMatch', 'noMatch', 'noMatch', 'noMatch']), { requests: 4, attempt: 3, lastKind: 'noMatch' });
-    assert.deepEqual(simulateRun(['unauthorized', 'unauthorized', 'noMatch']), { requests: 2, attempt: 1, lastKind: 'unauthorized' });
+test('runListen: unrecognised recordings are recorded again up to 3 attempts, then it stops', async () => {
+    const run = fakeRun({ uploads: [404, 404, 404, 404] });
+    await run.run();
+    assert.deepEqual(run.calls, [...RECORD(1), 'wait 2000', ...RECORD(2), 'wait 2000', ...RECORD(3)]);
+    assert.deepEqual(run.failures, [null, 'noMatch']);
+    assert.deepEqual(run.lines.retry, [
+        '[Recognition] attempt 1/3 failed: HTTP 404, listening again in 2 s',
+        '[Recognition] attempt 2/3 failed: HTTP 404, listening again in 2 s',
+    ]);
+    assert.deepEqual(run.lines.stop, ['[Recognition] stopped after attempt 3: HTTP 404']);
+    run.assertEachRecordingReleasedOnce();
+});
+
+test('runListen: a mix of 404 and 422 shares one cap and shows the last kind', async () => {
+    for (const [uploads, kind] of [[[404, 422, 404, 404], 'noMatch'], [[404, 404, 422, 404], 'unusableAudio']]) {
+        const run = fakeRun({ uploads });
+        await run.run();
+        assert.equal(run.calls.filter((call) => call.startsWith('upload')).length, 3);
+        assert.deepEqual(run.failures, [null, kind]);
+        assert.equal(run.lines.stop.length, 1);
+    }
+});
+
+test('runListen: a song after an unrecognised attempt navigates', async () => {
+    const run = fakeRun({ uploads: [404, 'song'] });
+    await run.run();
+    assert.deepEqual(run.calls, [...RECORD(1), 'wait 2000', ...RECORD(2), 'navigate Song']);
+    assert.deepEqual(run.failures, [null]);
+    assert.deepEqual(run.lines.stop, []);
+});
+
+test('runListen: service, request and network failures stop at once', async () => {
+    const cases = [
+        [502, 'serviceUnavailable', 'HTTP 502'],
+        [504, 'serviceTimeout', 'HTTP 504'],
+        [500, 'other', 'HTTP 500'],
+        [400, 'other', 'HTTP 400'],
+        [new TypeError('Network request failed'), 'network', 'network error'],
+    ];
+    for (const [outcome, kind, description] of cases) {
+        const run = fakeRun({ uploads: [outcome, 'song'] });
+        await run.run();
+        assert.deepEqual(run.calls, RECORD(1), description);
+        assert.deepEqual(run.failures, [null, kind], description);
+        assert.deepEqual(run.lines, { retry: [], stop: ['[Recognition] stopped after attempt 1: ' + description] });
+    }
+});
+
+test('runListen: a rejected session signs in again once and resends the same recording', async () => {
+    const run = fakeRun({ uploads: [401, 'song'] });
+    await run.run();
+    assert.deepEqual(run.calls, [...RECORD(1), 'authenticate', 'upload clip-1', 'navigate Song']);
+    assert.equal(run.recordings.length, 1);
+    assert.deepEqual(run.lines.retry, ['[Recognition] attempt 1/3 failed: HTTP 401, signing in again and resending the recording']);
+    run.assertEachRecordingReleasedOnce();
+});
+
+test('runListen: a session renewal does not use up an attempt', async () => {
+    const run = fakeRun({ uploads: [401, 404, 404, 404, 404] });
+    await run.run();
+    assert.deepEqual(run.calls.filter((call) => call.startsWith('upload')), ['upload clip-1', 'upload clip-1', 'upload clip-2', 'upload clip-3']);
+    assert.equal(run.calls.filter((call) => call === 'authenticate').length, 1);
+    assert.deepEqual(run.lines.stop, ['[Recognition] stopped after attempt 3: HTTP 404']);
+    assert.deepEqual(run.failures, [null, 'noMatch']);
+});
+
+test('runListen: a second rejected session in the run stops with the session error', async () => {
+    const run = fakeRun({ uploads: [401, 401, 'song'] });
+    await run.run();
+    assert.deepEqual(run.calls, [...RECORD(1), 'authenticate', 'upload clip-1']);
+    assert.deepEqual(run.failures, [null, 'unauthorized']);
+    assert.deepEqual(run.lines.stop, ['[Recognition] stopped after attempt 1: HTTP 401']);
+
+    // Also after a renewal at an earlier attempt.
+    const later = fakeRun({ uploads: [401, 404, 401, 'song'] });
+    await later.run();
+    assert.equal(later.calls.filter((call) => call === 'authenticate').length, 1);
+    assert.deepEqual(later.failures, [null, 'unauthorized']);
+    assert.deepEqual(later.lines.stop, ['[Recognition] stopped after attempt 2: HTTP 401']);
+});
+
+test('runListen: a denied microphone stops before recording or sending', async () => {
+    const run = fakeRun({ permission: false, uploads: ['song'] });
+    await run.run();
+    assert.deepEqual(run.calls, ['permission']);
+    assert.deepEqual(run.failures, [null, 'microphone']);
+    assert.deepEqual(run.lines, { retry: [], stop: ['[Recognition] stopped before sending attempt 1: microphone permission denied'] });
+});
+
+test('runListen: a recording that cannot start is a microphone failure and is released once', async () => {
+    for (const failing of ['audioMode', 'prepare', 'start']) {
+        const run = fakeRun({ failAt: { [failing]: new Error('native details /Users/someone') }, uploads: ['song'] });
+        await run.run();
+        assert.ok(!run.calls.some((call) => call.startsWith('upload')), failing);
+        assert.deepEqual(run.failures, [null, 'microphone'], failing);
+        assert.deepEqual(run.lines.stop, ['[Recognition] stopped before sending attempt 1: recording could not start (Error)'], failing);
+        assert.equal(run.recordings.length, failing === 'audioMode' ? 0 : 1, failing);
+        run.assertEachRecordingReleasedOnce();
+    }
+});
+
+test('runListen: a recording that cannot be read is another failure and is released once', async () => {
+    for (const failing of ['stop', 'read']) {
+        const run = fakeRun({ failAt: { [failing]: new RangeError('file:///data/recording-1.m4a') }, uploads: ['song'] });
+        await run.run();
+        assert.ok(!run.calls.some((call) => call.startsWith('upload')), failing);
+        assert.deepEqual(run.failures, [null, 'other'], failing);
+        assert.deepEqual(run.lines.stop, ['[Recognition] stopped before sending attempt 1: recording could not be read (RangeError)'], failing);
+        run.assertEachRecordingReleasedOnce();
+    }
+});
+
+test('runListen: an unexpected error is logged by its name only', async () => {
+    const run = fakeRun({ uploads: [401], authenticateError: new Error('Bearer eyJhbGciOiJIUzI1NiJ9 at /Users/someone') });
+    await run.run();
+    assert.deepEqual(run.failures, [null, 'other']);
+    assert.deepEqual(run.lines.stop, ['[Recognition] stopped after attempt 1: unexpected error (Error)']);
+});
+
+test('runListen: aborting at any step ends the run silently and releases the recording once', async () => {
+    const renewLine = '[Recognition] attempt 1/3 failed: HTTP 401, signing in again and resending the recording';
+    const retryLine = '[Recognition] attempt 1/3 failed: HTTP 404, listening again in 2 s';
+    // [abort during this step, what the uploads answer, the calls made, the retry lines logged]
+    const cases = [
+        ['permission', [401, 'song'], ['permission'], []],
+        ['audioMode', [401, 'song'], ['permission', 'audioMode'], []],
+        ['prepare', [401, 'song'], ['permission', 'audioMode', 'prepare', 'stop'], []],
+        ['start', [401, 'song'], ['permission', 'audioMode', 'prepare', 'start', 'stop'], []],
+        ['wait 20000', [401, 'song'], ['permission', 'audioMode', 'prepare', 'start', 'wait 20000', 'stop'], []],
+        ['stop', [401, 'song'], ['permission', 'audioMode', 'prepare', 'start', 'wait 20000', 'stop'], []],
+        ['read', [401, 'song'], ['permission', 'audioMode', 'prepare', 'start', 'wait 20000', 'stop', 'read'], []],
+        ['upload:1', [401, 'song'], RECORD(1), []],
+        ['authenticate', [401, 'song'], [...RECORD(1), 'authenticate'], [renewLine]],
+        ['upload:2', [401, 'song'], [...RECORD(1), 'authenticate', 'upload clip-1'], [renewLine]],
+        ['wait 2000', [404, 'song'], [...RECORD(1), 'wait 2000'], [retryLine]],
+    ];
+    for (const [abortAt, uploads, calls, retry] of cases) {
+        const run = fakeRun({ abortAt, uploads });
+        await run.run();
+        assert.deepEqual(run.calls, calls, abortAt);
+        assert.deepEqual(run.failures, [null], abortAt);
+        assert.deepEqual(run.lines, { retry, stop: [] }, abortAt);
+        run.assertEachRecordingReleasedOnce();
+    }
+});
+
+test('runListen: an upload that answers after the abort is ignored', async () => {
+    for (const outcome of ['song', 404, 502]) {
+        const run = fakeRun({ uploads: [outcome], abortAt: 'upload', answerAfterAbort: true });
+        await run.run();
+        assert.deepEqual(run.calls, RECORD(1), String(outcome));
+        assert.deepEqual(run.failures, [null], String(outcome));
+        assert.deepEqual(run.lines, { retry: [], stop: [] }, String(outcome));
+    }
 });
 
 test('log lines are single lines in the documented format', () => {
@@ -208,13 +423,17 @@ test('every failure kind has Spanish copy, exactly as approved', () => {
     assert.equal(RETRY_BUTTON_LABEL, 'Reintentar');
 });
 
-test('the Loading modal uses these rules and never logs a raw error', () => {
+test('the Loading modal runs runListen with the real effects and never logs a raw error', () => {
     const source = readFileSync(new URL('../../modals/Loading.Modal.tsx', import.meta.url), 'utf8');
     assert.doesNotMatch(source, /console\.error/);
     assert.doesNotMatch(source, /Recognition error/);
-    assert.match(source, /waitUnlessAborted\(RECORDING_DURATION_MS, signal\)/);
-    assert.match(source, /waitUnlessAborted\(RETRY_PAUSE_MS, signal\)/);
-    assert.match(source, /nextStep\(/);
-    assert.match(source, /await authenticate\(signal\)/);
-    assert.match(source, /if \(!permission\.granted\)/);
+    assert.match(source, /await runListen\(effects, abortControllerRef\.current\.signal\)/);
+    assert.match(source, /wait: waitUnlessAborted,/);
+    assert.match(source, /authenticate: \(signal\) => authenticate\(signal\),/);
+    assert.match(source, /return permission\.granted;/);
+    assert.match(source, /retry: \(line\) => \{\s*if \(__DEV__\) console\.log\(line\);\s*\}/);
+    assert.match(source, /stop: \(line\) => console\.warn\(line\)/);
+    // Closing only aborts: the run releases the recording it made.
+    assert.match(source, /return \(\) => abortControllerRef\.current\.abort\(\);/);
+    assert.doesNotMatch(source, /stopAndUnloadAsync\(\)\.catch/);
 });
