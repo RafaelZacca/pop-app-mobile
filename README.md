@@ -102,9 +102,9 @@ In development, the Metro terminal shows the resolved URL and the API's health o
 ```
 [API] base URL http://10.0.2.2:5080 | GET http://10.0.2.2:5080/health -> 200
 [API] POST http://10.0.2.2:5080/auth -> 200
-[API] POST http://10.0.2.2:5080/recognitions -> 200
 ```
-On startup the app signs in anonymously with an account created for this installation: a random user name and secret are generated on first launch and kept in the device's secure storage, so clearing the app's data creates a new account. If sign-in fails, Metro shows one `[Auth] sign-in failed: ...` line with the cause (an HTTP status or a network error), and requests that need a token, such as `POST /recognitions`, return 401.
+On startup the app signs in anonymously with an account created for this installation: a random user name and secret are generated on first launch and kept in the device's secure storage, so clearing the app's data creates a new account. If sign-in fails, Metro shows one `[Auth] sign-in failed: ...` line with the cause (an HTTP status or a network error), and requests that need a token, such as `POST /recognitions`, can return 401 until sign-in succeeds.
+Song recognition also logs a `POST .../recognitions` line. Without an AudD key (`AUDD_KEY`, blank in the API's `.env.example`) the local API can't recognise songs and answers that request with an error. For sign-in, what matters is that the status isn't 401: any other status means the token was accepted.
 `-> network error: ...` instead of a status code means the app can't reach the API: check that the stack is running, the port, and (on a device) the LAN IP and Wi-Fi.
 
 In production mode (`npx expo start --no-dev --minify` or a build) there are no defaults and these lines are not printed: `EXPO_PUBLIC_API_URL` must be set, otherwise the app logs a single configuration error.
