@@ -61,7 +61,7 @@ async function getOrCreateCredentials(): Promise<DeviceCredentials> {
     try {
         await SecureStore.setItemAsync(CREDENTIALS_KEY, JSON.stringify(credentials));
         if (__DEV__) {
-            console.log('[Auth] no stored credentials, created a new identity');
+            console.log('[Auth] created a new identity');
         }
     }
     catch (error) {
