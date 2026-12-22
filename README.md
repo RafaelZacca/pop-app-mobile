@@ -10,7 +10,7 @@ The App follows this design (also built by me) that was used to guide the develo
 
 - [React Native](https://reactnative.dev/) + [React Navigation v6](https://reactnavigation.org/)
 -  [TypeScript](https://www.typescriptlang.org/docs/handbook/react.html)
-- [Expo SDK 50+](https://docs.expo.dev/)
+- [Expo SDK 52](https://docs.expo.dev/)
 - [Lottie Animations](https://github.com/lottie-react-native/lottie-react-native)
 - Audio recording with [expo-av](https://docs.expo.dev/versions/latest/sdk/av/)
 - Live connection with a backend API for recognition and recommendation
@@ -26,8 +26,8 @@ The App follows this design (also built by me) that was used to guide the develo
 
 ### 2. Clone the project
 ```bash
-git clone https://github.com/RafaelZacca/PopApp-Mobile.git
-cd PopApp-Mobile
+git clone https://github.com/RafaelZacca/pop-app-mobile.git
+cd pop-app-mobile
 ```
 
 ### 3. Install dependencies
@@ -66,6 +66,9 @@ node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-
 
 Run the backend locally with Docker Compose, as described in the [pop-app-api README](https://github.com/RafaelZacca/pop-app-api#readme):
 ```bash
+# in a separate folder, outside pop-app-mobile
+git clone https://github.com/RafaelZacca/pop-app-api.git
+cd pop-app-api
 cp .env.example .env
 docker compose up -d --build
 ```
