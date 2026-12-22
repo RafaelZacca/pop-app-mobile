@@ -136,12 +136,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1304D',
     height: 45,
     borderRadius: 22.5,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   letsStartButtonText: {
     color: '#fff',
     fontSize: 20,
-    height: 45,
-    textAlignVertical: 'center',
     textAlign: 'center',
   },
 });
