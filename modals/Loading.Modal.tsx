@@ -6,9 +6,19 @@ import { Audio } from 'expo-av';
 import * as FileSystem from 'expo-file-system';
 import sendMusicAndRecognizeSong from '../services/Recognitions.Service';
 import RecognitionModel from '../models/Recognition.Model';
+import SongModel from '../models/Song.Model';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types';
+import {
+  type ClipRecorder,
+  type ListenRunEffects,
+  type RecognitionFailureKind,
+  runListen,
+  waitUnlessAborted,
+} from '../supports/helpers/RecognitionOutcome.Helper';
+import { authenticate } from '../supports/helpers/Authentication.Helper';
+import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../supports/constants/RecognitionErrors.Constant';
 
 const AudioOptions: Audio.RecordingOptions = {
     android: {
@@ -36,84 +46,84 @@ const AudioOptions: Audio.RecordingOptions = {
   };
   
 
+// The microphone, as the listen run uses it (see runListen).
+const clipRecorder: ClipRecorder = {
+  requestPermission: async () => {
+    const permission = await Audio.requestPermissionsAsync();
+    return permission.granted;
+  },
+  setAudioMode: () =>
+    Audio.setAudioModeAsync({
+      allowsRecordingIOS: true,
+      playsInSilentModeIOS: true,
+    }),
+  createRecording: () => {
+    const recording = new Audio.Recording();
+    return {
+      prepare: async () => {
+        await recording.prepareToRecordAsync(AudioOptions);
+      },
+      start: async () => {
+        await recording.startAsync();
+      },
+      stopAndUnload: async () => {
+        await recording.stopAndUnloadAsync();
+      },
+      readBase64: () => {
+        const uri = recording.getURI();
+        if (!uri) throw new Error('Recording URI is null');
+        return FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+      },
+    };
+  },
+};
+
 const LoadingModal: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'LoadingModal'>>();
-  const recordingRef = useRef<Audio.Recording | null>(null);
-  const [recordUri, setRecordUri] = useState<string | null>(null);
   const abortControllerRef = useRef(new AbortController());
+  const listeningRef = useRef(false);
+  const [failure, setFailure] = useState<RecognitionFailureKind | null>(null);
 
   useEffect(() => {
-    const listen = async () => {
-      await startRecording();
-      await sleep(20000);
-      await stopRecording();
-    };
-
     listen();
 
-    return () => {
-      abortControllerRef.current.abort();
-    };
+    // Aborting ends the run, which releases the recording in progress.
+    return () => abortControllerRef.current.abort();
   }, []);
 
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  const startRecording = async () => {
-    try {
-      await Audio.requestPermissionsAsync();
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
-      });
-
-      const newRecording = new Audio.Recording();
-      await newRecording.prepareToRecordAsync(AudioOptions);
-      await newRecording.startAsync();
-
-      recordingRef.current = newRecording;
-    } catch (err) {
-      console.error('Failed to start recording', err);
-    }
+  const effects: ListenRunEffects<SongModel> = {
+    record: clipRecorder,
+    upload: (base64, signal) => sendMusicAndRecognizeSong({ base64 } as RecognitionModel, signal),
+    authenticate: (signal) => authenticate(signal),
+    wait: waitUnlessAborted,
+    navigate: (song) => navigation.navigate('SongPage', song),
+    setFailure,
+    log: {
+      retry: (line) => {
+        if (__DEV__) console.log(line);
+      },
+      stop: (line) => console.warn(line),
+    },
   };
 
-  const stopRecording = async () => {
+  // Starts a listen run (see runListen), unless one is already running.
+  const listen = async () => {
+    if (listeningRef.current) return;
+    listeningRef.current = true;
     try {
-      const recording = recordingRef.current;
-      if (!recording) return;
-
-      await recording.stopAndUnloadAsync();
-      const uri = recording.getURI();
-
-      setRecordUri(uri);
-
-      if (!uri) throw new Error('Recording URI is null');
-
-      const fileBase64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
-
-      await sendRecordAndRequestRecognition(fileBase64);
-    } catch (error) {
-      console.error('Error stopping recording:', error);
-    }
-  };
-
-  const sendRecordAndRequestRecognition = async (fileBase64: string) => {
-    try {
-      const response = await sendMusicAndRecognizeSong(
-        { base64: fileBase64 } as RecognitionModel,
-        abortControllerRef.current.signal
-      );
-
-      navigation.navigate('SongPage', response);
-    } catch (error) {
-      console.error('Recognition error:', error);
-      await sleep(2000);
-      await startRecording(); // retry
-      await sleep(20000);
-      await stopRecording();
+      await runListen(effects, abortControllerRef.current.signal);
+    } finally {
+      listeningRef.current = false;
     }
   };
 
   const close = () => navigation.goBack();
+
+  const retry = () => {
+    listen();
+  };
+
+  const errorCopy = failure === null ? null : RecognitionErrors[failure];
 
   return (
     <View style={styles.modal}>
@@ -123,15 +133,31 @@ const LoadingModal: React.FC = () => {
         </ButtonControl>
       </View>
 
-      <View style={styles.animationContainer}>
-        <LottieView
-          source={require('./../resources/animations/loading.json')}
-          autoPlay
-          loop
-          style={styles.animation}
-        />
-      </View>
-      <Text style={styles.actionDescription}>Escuchando...</Text>
+      {errorCopy === null ? (
+        <>
+          <View style={styles.animationContainer}>
+            <LottieView
+              source={require('./../resources/animations/loading.json')}
+              autoPlay
+              loop
+              style={styles.animation}
+            />
+          </View>
+          <Text style={styles.actionDescription}>Escuchando...</Text>
+        </>
+      ) : (
+        <View style={styles.errorContainer}>
+          <Text style={styles.errorTitle}>{errorCopy.title}</Text>
+          <Text style={styles.errorMessage}>{errorCopy.message}</Text>
+          <View style={styles.retryButtonContainer}>
+            <ButtonControl onPress={retry} iosStyle={styles.retryTouchable}>
+              <View style={styles.retryButton}>
+                <Text style={styles.retryButtonText}>{RETRY_BUTTON_LABEL}</Text>
+              </View>
+            </ButtonControl>
+          </View>
+        </View>
+      )}
     </View>
   );
 };
@@ -173,6 +199,42 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     textAlignVertical: 'top',
     flex: 1,
+  },
+  errorContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+  },
+  errorTitle: {
+    fontSize: 20,
+    color: '#fff',
+    textAlign: 'center',
+  },
+  errorMessage: {
+    fontSize: 16,
+    color: '#C1C2F9',
+    textAlign: 'center',
+    marginTop: 10,
+  },
+  retryButtonContainer: {
+    marginTop: 30,
+  },
+  retryTouchable: {
+    borderRadius: 22.5,
+  },
+  retryButton: {
+    width: 170,
+    backgroundColor: '#F1304D',
+    height: 45,
+    borderRadius: 22.5,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 20,
+    textAlign: 'center',
   },
 });
 
