@@ -2,7 +2,10 @@
 // node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test supports/helpers/AuthCredentials.Helper.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
+    SECRET_BYTE_COUNT,
+    createCredentials,
     buildCredentials,
     parseStoredCredentials,
     describeAuthError,
@@ -81,4 +84,43 @@ test('the description never contains credentials, tokens or response bodies', ()
             assert.ok(!text.includes(secret), text + ' must not include ' + secret);
         }
     }
+});
+
+// Stands in for expo-crypto. getRandomBytes is present (as it is in the real module) but
+// must never be called: in development it can fall back to Math.random.
+function fakeExpoCrypto() {
+    const calls = { getRandomValues: [], getRandomBytes: 0, randomUUID: 0 };
+    const crypto = {
+        randomUUID() {
+            calls.randomUUID++;
+            return UUID;
+        },
+        getRandomValues(typedArray) {
+            calls.getRandomValues.push(typedArray);
+            return typedArray.fill(0xab);
+        },
+        getRandomBytes() {
+            calls.getRandomBytes++;
+            throw new Error('getRandomBytes is not a secure source in development');
+        },
+    };
+    return { crypto, calls };
+}
+
+test('a new identity takes its secret from getRandomValues and never from getRandomBytes', () => {
+    const { crypto, calls } = fakeExpoCrypto();
+    const credentials = createCredentials(crypto);
+
+    assert.equal(calls.getRandomBytes, 0);
+    assert.equal(calls.getRandomValues.length, 1);
+    assert.ok(calls.getRandomValues[0] instanceof Uint8Array);
+    assert.equal(calls.getRandomValues[0].length, SECRET_BYTE_COUNT);
+    assert.equal(calls.randomUUID, 1);
+    assert.deepEqual(credentials, { userName: UUID, password: 'ab'.repeat(SECRET_BYTE_COUNT) });
+});
+
+test('the sign-in helper creates identities through createCredentials, not getRandomBytes', () => {
+    const source = readFileSync(new URL('./Authentication.Helper.ts', import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /getRandomBytes/);
+    assert.match(source, /createCredentials\(Crypto\)/);
 });

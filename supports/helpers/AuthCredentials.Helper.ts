@@ -7,6 +7,27 @@ export type DeviceCredentials = {
     password: string;
 };
 
+// Number of random bytes in a new password (64 hex characters).
+export const SECRET_BYTE_COUNT = 32;
+
+/**
+ * The random sources a new identity is made from. Both must be native CSPRNG calls:
+ * expo-crypto's randomUUID and getRandomValues qualify. Its getRandomBytes does not,
+ * because in development it can fall back to Math.random.
+ */
+export type SecureRandomSource = {
+    randomUUID(): string;
+    getRandomValues(typedArray: Uint8Array): Uint8Array;
+};
+
+/**
+ * Creates the credentials for a new installation from a secure random source.
+ */
+export function createCredentials(random: SecureRandomSource): DeviceCredentials {
+    const secretBytes = random.getRandomValues(new Uint8Array(SECRET_BYTE_COUNT));
+    return buildCredentials(random.randomUUID(), secretBytes);
+}
+
 /**
  * Credentials for a new installation: the UUID becomes the user name and the random
  * bytes become the password, written as lowercase hex (two characters per byte).

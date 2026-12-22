@@ -1,14 +1,13 @@
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import login from '../../services/Auth.Service';
-import { buildCredentials, describeAuthError, DeviceCredentials, parseStoredCredentials } from './AuthCredentials.Helper';
+import { createCredentials, describeAuthError, DeviceCredentials, parseStoredCredentials } from './AuthCredentials.Helper';
 
 // The user name and password are stored together in one item, so they are always
 // written at the same time and can never get out of step with each other.
 const CREDENTIALS_KEY = 'credentials';
 // Same key ApiConnection.Helper reads the bearer token from.
 const TOKEN_KEY = 'token';
-const SECRET_BYTE_COUNT = 32;
 
 /**
  * Signs in with this installation's anonymous account and stores the returned token.
@@ -58,7 +57,7 @@ async function getOrCreateCredentials(): Promise<DeviceCredentials> {
         }
     }
 
-    const credentials = buildCredentials(Crypto.randomUUID(), Crypto.getRandomBytes(SECRET_BYTE_COUNT));
+    const credentials = createCredentials(Crypto);
     try {
         await SecureStore.setItemAsync(CREDENTIALS_KEY, JSON.stringify(credentials));
         if (__DEV__) {
