@@ -96,11 +96,12 @@ const styles = StyleSheet.create({
     header: {
         height: 70,
         paddingTop: 20,
+        paddingBottom: 20,
         paddingLeft: 10,
         flexDirection: 'row',
         alignContent: 'flex-start',
         justifyContent: 'flex-start',
-        alignItems: 'flex-start',
+        alignItems: 'center',
     },
     backArrow: {
         height: 30,
@@ -110,9 +111,7 @@ const styles = StyleSheet.create({
     backHeaderText: {
         color: '#F1304D',
         fontSize: 19,
-        height: 30,
         marginLeft: 10,
-        textAlignVertical: 'center',
         textAlign: 'center'
     },
     body: {
