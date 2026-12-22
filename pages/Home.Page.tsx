@@ -55,7 +55,7 @@ const HomePage: React.FC = () => {
               </Text>
             </View>
             <View style={styles.bottomBody}>
-              <ButtonControl onPress={start}>
+              <ButtonControl onPress={start} style={styles.letsStartTouchable}>
                 <View style={styles.letsStartButton}>
                   <Text style={styles.letsStartButtonText}>ESCUCHAR</Text>
                 </View>
@@ -127,6 +127,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     width: 100,
     margin: 20,
+  },
+  letsStartTouchable: {
+    borderRadius: 22.5,
   },
   letsStartButton: {
     width: 170,

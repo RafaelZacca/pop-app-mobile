@@ -1,20 +1,21 @@
 import React, { ReactNode } from 'react'
-import { Platform, TouchableNativeFeedback, TouchableHighlight, StyleSheet, GestureResponderEvent } from 'react-native'
+import { Platform, TouchableNativeFeedback, TouchableHighlight, StyleSheet, GestureResponderEvent, StyleProp, ViewStyle } from 'react-native'
 
 interface ButtonControlProps {
     onPress: (event: GestureResponderEvent) => void,
-    children: ReactNode
+    children: ReactNode,
+    // Applies to the iOS touchable view only; Android's touchable renders no view, so shape and layout come from the child
+    style?: StyleProp<ViewStyle>
 }
 
 export const ButtonControl = (props: ButtonControlProps) => {
     return Platform.OS === 'android'
         ? <TouchableNativeFeedback onPress={props.onPress} style={styles.button} >{props.children}</TouchableNativeFeedback>
-        : <TouchableHighlight onPress={props.onPress} style={styles.button}>{props.children}</TouchableHighlight>
+        : <TouchableHighlight onPress={props.onPress} style={[styles.button, props.style]}>{props.children}</TouchableHighlight>
 }
 
 const styles = StyleSheet.create({
     button: {
-        flex: 1,
         zIndex: 2
     },
 });
