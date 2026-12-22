@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View, Image } from 'react-native';
 import { ButtonControl } from '../components/ButtonControl';
 import LottieView from 'lottie-react-native';
@@ -6,10 +6,24 @@ import { Audio } from 'expo-av';
 import * as FileSystem from 'expo-file-system';
 import sendMusicAndRecognizeSong from '../services/Recognitions.Service';
 import RecognitionModel from '../models/Recognition.Model';
+import SongModel from '../models/Song.Model';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types';
-import { RECORDING_DURATION_MS, RETRY_PAUSE_MS, waitUnlessAborted } from '../supports/helpers/RecognitionOutcome.Helper';
+import {
+  RECORDING_DURATION_MS,
+  RETRY_PAUSE_MS,
+  type RecognitionFailure,
+  type RecognitionFailureKind,
+  classifyRecognitionError,
+  describeErrorName,
+  formatAttemptFailedLine,
+  formatRecordingStoppedLine,
+  formatStoppedLine,
+  nextStep,
+  waitUnlessAborted,
+} from '../supports/helpers/RecognitionOutcome.Helper';
+import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../supports/constants/RecognitionErrors.Constant';
 
 const AudioOptions: Audio.RecordingOptions = {
     android: {
@@ -37,10 +51,16 @@ const AudioOptions: Audio.RecordingOptions = {
   };
   
 
+type RecordedClip = { base64: string };
+type RecordingFailure = { kind: RecognitionFailureKind; reason: string };
+type SendResult = { song: SongModel } | { failure: RecognitionFailure };
+
 const LoadingModal: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'LoadingModal'>>();
   const recordingRef = useRef<Audio.Recording | null>(null);
   const abortControllerRef = useRef(new AbortController());
+  const listeningRef = useRef(false);
+  const [failure, setFailure] = useState<RecognitionFailureKind | null>(null);
 
   useEffect(() => {
     listen();
@@ -51,36 +71,58 @@ const LoadingModal: React.FC = () => {
     };
   }, []);
 
-  // Records and sends clips until a song is recognised. Closing the modal aborts the
-  // signal, which ends the run at its next step without uploading or logging anything.
+  // One listen run: records and sends clips until a song is recognised or a failure ends
+  // the run (see nextStep). Closing the modal aborts the signal, which ends the run at its
+  // next step without uploading, logging or changing state.
   const listen = async () => {
+    if (listeningRef.current) return;
+    listeningRef.current = true;
+    setFailure(null);
+
     const signal = abortControllerRef.current.signal;
+    let attempt = 1;
     try {
       while (true) {
-        const base64 = await recordClip(signal);
-        if (signal.aborted || base64 === null) return;
-
-        try {
-          const song = await sendMusicAndRecognizeSong({ base64 } as RecognitionModel, signal);
-          if (signal.aborted) return;
-          navigation.navigate('SongPage', song);
+        const clip = await recordClip(signal);
+        if (signal.aborted || clip === null) return;
+        if ('reason' in clip) {
+          console.warn(formatRecordingStoppedLine(attempt, clip.reason));
+          setFailure(clip.kind);
           return;
-        } catch (error) {
-          if (signal.aborted) return;
-          console.error('Recognition error:', error);
         }
 
+        const result = await sendRecording(clip.base64, signal);
+        if (signal.aborted) return;
+        if ('song' in result) {
+          navigation.navigate('SongPage', result.song);
+          return;
+        }
+
+        const step = nextStep(result.failure.kind, attempt, false);
+        if (step !== 'listenAgain') {
+          console.warn(formatStoppedLine(attempt, result.failure.description));
+          setFailure(result.failure.kind);
+          return;
+        }
+
+        if (__DEV__) {
+          console.log(formatAttemptFailedLine(attempt, result.failure.description, step));
+        }
         await waitUnlessAborted(RETRY_PAUSE_MS, signal);
+        attempt++;
       }
     } catch (error) {
       if (signal.aborted) return;
-      console.error('Recognition error:', error);
+      console.warn(formatStoppedLine(attempt, classifyRecognitionError(error).description));
+      setFailure('other');
+    } finally {
+      listeningRef.current = false;
     }
   };
 
-  // Records one clip and returns it as base64, or null when the modal was closed or the
-  // recording failed. The microphone is always released before returning.
-  const recordClip = async (signal: AbortSignal): Promise<string | null> => {
+  // Records one clip. Returns null when the modal was closed. The microphone is always
+  // released before returning.
+  const recordClip = async (signal: AbortSignal): Promise<RecordedClip | RecordingFailure | null> => {
     let recording: Audio.Recording | null = null;
     try {
       await Audio.requestPermissionsAsync();
@@ -103,11 +145,10 @@ const LoadingModal: React.FC = () => {
         releaseRecording(recording);
         return null;
       }
-    } catch (err) {
+    } catch (error) {
       releaseRecording(recording);
       if (signal.aborted) return null;
-      console.error('Failed to start recording', err);
-      return null;
+      return { kind: 'other', reason: 'recording could not start (' + describeErrorName(error) + ')' };
     }
 
     try {
@@ -129,12 +170,20 @@ const LoadingModal: React.FC = () => {
 
       const base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
       if (signal.aborted) return null;
-      return base64;
+      return { base64 };
     } catch (error) {
       releaseRecording(recording);
       if (signal.aborted) return null;
-      console.error('Error stopping recording:', error);
-      return null;
+      return { kind: 'other', reason: 'recording could not be read (' + describeErrorName(error) + ')' };
+    }
+  };
+
+  const sendRecording = async (base64: string, signal: AbortSignal): Promise<SendResult> => {
+    try {
+      const song = await sendMusicAndRecognizeSong({ base64 } as RecognitionModel, signal);
+      return { song };
+    } catch (error) {
+      return { failure: classifyRecognitionError(error) };
     }
   };
 
@@ -150,6 +199,12 @@ const LoadingModal: React.FC = () => {
 
   const close = () => navigation.goBack();
 
+  const retry = () => {
+    listen();
+  };
+
+  const errorCopy = failure === null ? null : RecognitionErrors[failure];
+
   return (
     <View style={styles.modal}>
       <View style={styles.closeButtonContainer}>
@@ -158,15 +213,31 @@ const LoadingModal: React.FC = () => {
         </ButtonControl>
       </View>
 
-      <View style={styles.animationContainer}>
-        <LottieView
-          source={require('./../resources/animations/loading.json')}
-          autoPlay
-          loop
-          style={styles.animation}
-        />
-      </View>
-      <Text style={styles.actionDescription}>Escuchando...</Text>
+      {errorCopy === null ? (
+        <>
+          <View style={styles.animationContainer}>
+            <LottieView
+              source={require('./../resources/animations/loading.json')}
+              autoPlay
+              loop
+              style={styles.animation}
+            />
+          </View>
+          <Text style={styles.actionDescription}>Escuchando...</Text>
+        </>
+      ) : (
+        <View style={styles.errorContainer}>
+          <Text style={styles.errorTitle}>{errorCopy.title}</Text>
+          <Text style={styles.errorMessage}>{errorCopy.message}</Text>
+          <View style={styles.retryButtonContainer}>
+            <ButtonControl onPress={retry} iosStyle={styles.retryTouchable}>
+              <View style={styles.retryButton}>
+                <Text style={styles.retryButtonText}>{RETRY_BUTTON_LABEL}</Text>
+              </View>
+            </ButtonControl>
+          </View>
+        </View>
+      )}
     </View>
   );
 };
@@ -208,6 +279,42 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     textAlignVertical: 'top',
     flex: 1,
+  },
+  errorContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+  },
+  errorTitle: {
+    fontSize: 20,
+    color: '#fff',
+    textAlign: 'center',
+  },
+  errorMessage: {
+    fontSize: 16,
+    color: '#C1C2F9',
+    textAlign: 'center',
+    marginTop: 10,
+  },
+  retryButtonContainer: {
+    marginTop: 30,
+  },
+  retryTouchable: {
+    borderRadius: 22.5,
+  },
+  retryButton: {
+    width: 170,
+    backgroundColor: '#F1304D',
+    height: 45,
+    borderRadius: 22.5,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 20,
+    textAlign: 'center',
   },
 });
 

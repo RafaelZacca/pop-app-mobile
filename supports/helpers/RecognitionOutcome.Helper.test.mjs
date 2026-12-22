@@ -2,6 +2,7 @@
 // node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test supports/helpers/RecognitionOutcome.Helper.test.mjs
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
     MAX_LISTEN_ATTEMPTS,
     RETRY_PAUSE_MS,
@@ -205,4 +206,13 @@ test('every failure kind has Spanish copy, exactly as approved', () => {
         assert.deepEqual([title, message], expected[kind], kind);
     }
     assert.equal(RETRY_BUTTON_LABEL, 'Reintentar');
+});
+
+test('the Loading modal uses these rules and never logs a raw error', () => {
+    const source = readFileSync(new URL('../../modals/Loading.Modal.tsx', import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /console\.error/);
+    assert.doesNotMatch(source, /Recognition error/);
+    assert.match(source, /waitUnlessAborted\(RECORDING_DURATION_MS, signal\)/);
+    assert.match(source, /waitUnlessAborted\(RETRY_PAUSE_MS, signal\)/);
+    assert.match(source, /nextStep\(/);
 });
