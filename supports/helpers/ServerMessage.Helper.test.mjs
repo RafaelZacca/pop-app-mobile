@@ -2,7 +2,7 @@
 // node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test supports/helpers/ServerMessage.Helper.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractServerMessage } from './ServerMessage.Helper.ts';
+import { extractServerMessage, MAX_SERVER_MESSAGE_LENGTH } from './ServerMessage.Helper.ts';
 
 const MESSAGE = 'Something wrong happened in our servers, please try again or contact an administrator';
 
@@ -29,4 +29,22 @@ test('bodies without a message give null', () => {
 test('other JSON values are returned as text', () => {
     assert.equal(extractServerMessage('42'), '42');
     assert.equal(extractServerMessage('true'), 'true');
+});
+
+test('a markup body, such as a proxy error page, gives null', () => {
+    const page = '<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1></body></html>';
+    assert.equal(extractServerMessage(page), null);
+    assert.equal(extractServerMessage('\n  <html><body>Error</body></html>'), null);
+});
+
+test('long messages are cut to MAX_SERVER_MESSAGE_LENGTH characters ending in an ellipsis', () => {
+    const long = 'x'.repeat(5000);
+    for (const body of [long, JSON.stringify(long), JSON.stringify({ message: long })]) {
+        const message = extractServerMessage(body);
+        assert.equal(message.length, MAX_SERVER_MESSAGE_LENGTH);
+        assert.ok(message.endsWith('…'));
+        assert.ok(message.startsWith('x'.repeat(MAX_SERVER_MESSAGE_LENGTH - 1)));
+    }
+    const exact = 'y'.repeat(MAX_SERVER_MESSAGE_LENGTH);
+    assert.equal(extractServerMessage(exact), exact);
 });
