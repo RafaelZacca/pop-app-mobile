@@ -23,6 +23,7 @@ import {
   nextStep,
   waitUnlessAborted,
 } from '../supports/helpers/RecognitionOutcome.Helper';
+import { authenticate } from '../supports/helpers/Authentication.Helper';
 import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../supports/constants/RecognitionErrors.Constant';
 
 const AudioOptions: Audio.RecordingOptions = {
@@ -81,6 +82,7 @@ const LoadingModal: React.FC = () => {
 
     const signal = abortControllerRef.current.signal;
     let attempt = 1;
+    let sessionRenewed = false;
     try {
       while (true) {
         const clip = await recordClip(signal);
@@ -91,14 +93,26 @@ const LoadingModal: React.FC = () => {
           return;
         }
 
-        const result = await sendRecording(clip.base64, signal);
+        let result = await sendRecording(clip.base64, signal);
         if (signal.aborted) return;
+        if ('failure' in result && nextStep(result.failure.kind, attempt, sessionRenewed) === 'renewSession') {
+          // The session was rejected: sign in again once in this run and resend the same
+          // recording, without recording again and without using up an attempt.
+          if (__DEV__) {
+            console.log(formatAttemptFailedLine(attempt, result.failure.description, 'renewSession'));
+          }
+          await authenticate(signal);
+          if (signal.aborted) return;
+          sessionRenewed = true;
+          result = await sendRecording(clip.base64, signal);
+          if (signal.aborted) return;
+        }
         if ('song' in result) {
           navigation.navigate('SongPage', result.song);
           return;
         }
 
-        const step = nextStep(result.failure.kind, attempt, false);
+        const step = nextStep(result.failure.kind, attempt, sessionRenewed);
         if (step !== 'listenAgain') {
           console.warn(formatStoppedLine(attempt, result.failure.description));
           setFailure(result.failure.kind);

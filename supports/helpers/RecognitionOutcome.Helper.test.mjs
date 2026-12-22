@@ -215,4 +215,5 @@ test('the Loading modal uses these rules and never logs a raw error', () => {
     assert.match(source, /waitUnlessAborted\(RECORDING_DURATION_MS, signal\)/);
     assert.match(source, /waitUnlessAborted\(RETRY_PAUSE_MS, signal\)/);
     assert.match(source, /nextStep\(/);
+    assert.match(source, /await authenticate\(signal\)/);
 });
