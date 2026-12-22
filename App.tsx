@@ -7,13 +7,9 @@ import SongPage from './pages/Song.Page';
 import HomePage from './pages/Home.Page';
 import RecommendationsModal from './modals/Recommendations.Modal';
 import LoadingModal from './modals/Loading.Modal';
-import * as SecureStore from 'expo-secure-store';
-import * as Notifications from 'expo-notifications';
-import login from './services/Auth.Service';
-import UserModel from './models/User.Model';
-import * as ExpoConstants from 'expo-constants';
 import { RootStackParamList } from './types';
 import { logApiDiagnostics } from './supports/helpers/ApiConnection.Helper';
+import { authenticate } from './supports/helpers/Authentication.Helper';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -21,24 +17,8 @@ const App = () => {
   useEffect(() => {
     const abortController = new AbortController();
 
-    const authenticate = async () => {
-      try {
-        const deviceInfo = await Notifications.getDevicePushTokenAsync();
-        const authentication = await login(
-          {
-            password: deviceInfo.data,
-            userName: ExpoConstants.default.deviceId,
-          } as UserModel,
-          abortController.signal
-        );
-        await SecureStore.setItemAsync('token', authentication.token);
-      } catch (error) {
-        console.error('Authentication error:', error);
-      }
-    };
-
     logApiDiagnostics();
-    authenticate();
+    authenticate(abortController.signal);
     LogBox.ignoreAllLogs();
 
     return () => {
