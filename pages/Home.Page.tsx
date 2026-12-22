@@ -2,11 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View, Image, ImageBackground } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { RootStackParamList } from '../types';
 import { ButtonControl } from '../components/ButtonControl';
 import { Phrases } from '../supports/constants/Phrases.Constant';
 
+type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'HomePage'>;
+
 const HomePage: React.FC = () => {
-  const navigation = useNavigation<any>(); // 👈 If you want to type this later, let me know
+  const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
   const [phrase, setPhrase] = useState<string | null>(null);
 

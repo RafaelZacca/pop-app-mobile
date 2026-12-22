@@ -37,7 +37,7 @@ const AudioOptions: Audio.RecordingOptions = {
   
 
 const LoadingModal: React.FC = () => {
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'LoadingModal'>>();
   const recordingRef = useRef<Audio.Recording | null>(null);
   const [recordUri, setRecordUri] = useState<string | null>(null);
   const abortControllerRef = useRef(new AbortController());
