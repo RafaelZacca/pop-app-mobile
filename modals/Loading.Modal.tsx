@@ -134,12 +134,17 @@ const LoadingModal: React.FC = () => {
     }
   };
 
-  // Records one clip. Returns null when the modal was closed. The microphone is always
-  // released before returning.
+  // Records one clip. A denied permission or a recording that can't start is a microphone
+  // failure; a finished recording that can't be read is any other failure. Returns null
+  // when the modal was closed. The microphone is always released before returning.
   const recordClip = async (signal: AbortSignal): Promise<RecordedClip | RecordingFailure | null> => {
     let recording: Audio.Recording | null = null;
     try {
-      await Audio.requestPermissionsAsync();
+      const permission = await Audio.requestPermissionsAsync();
+      if (signal.aborted) return null;
+      if (!permission.granted) {
+        return { kind: 'microphone', reason: 'microphone permission denied' };
+      }
       await Audio.setAudioModeAsync({
         allowsRecordingIOS: true,
         playsInSilentModeIOS: true,
@@ -162,7 +167,7 @@ const LoadingModal: React.FC = () => {
     } catch (error) {
       releaseRecording(recording);
       if (signal.aborted) return null;
-      return { kind: 'other', reason: 'recording could not start (' + describeErrorName(error) + ')' };
+      return { kind: 'microphone', reason: 'recording could not start (' + describeErrorName(error) + ')' };
     }
 
     try {
