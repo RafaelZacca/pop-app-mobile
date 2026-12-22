@@ -50,8 +50,11 @@ test('long messages are cut to MAX_SERVER_MESSAGE_LENGTH characters ending in an
 });
 
 test('capping never splits an emoji into a lone surrogate', () => {
-    const message = extractServerMessage('😀'.repeat(150));
-    assert.ok(message.isWellFormed());
-    assert.ok(message.length <= MAX_SERVER_MESSAGE_LENGTH);
-    assert.ok(message.endsWith('😀…'));
+    // The cut lands on a high surrogate with the first body, and on a low one with the second.
+    for (const body of ['😀'.repeat(150), 'a' + '😀'.repeat(150)]) {
+        const message = extractServerMessage(body);
+        assert.ok(message.isWellFormed(), 'body starts with: ' + body.slice(0, 3));
+        assert.ok(message.length <= MAX_SERVER_MESSAGE_LENGTH);
+        assert.ok(message.endsWith('😀…'));
+    }
 });
