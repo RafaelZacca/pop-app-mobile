@@ -25,9 +25,12 @@ export function resolveApiBaseUrl(configuredUrl: string | undefined, platform: s
 }
 
 /**
- * URL for log lines: base URL and path only. A query string is replaced with "?…"
- * so values passed in it never reach the logs.
+ * URL for log lines: base URL and path only. Any query string (passed separately or
+ * written into the path) is replaced with "?…" and a "#" fragment is dropped, so
+ * values in them never reach the logs.
  */
 export function formatRequestUrlForLog(baseUrl: string, url: string, queryString?: string | null): string {
-    return baseUrl + url + (queryString ? '?…' : '');
+    const path = url.split(/[?#]/)[0];
+    const hasQuery = !!queryString || url.split('#')[0].includes('?');
+    return baseUrl + path + (hasQuery ? '?…' : '');
 }

@@ -62,3 +62,16 @@ test('log URL hides the query string values', () => {
     assert.equal(logged, 'http://h:5080/songs?…');
     assert.ok(!logged.includes('secret'));
 });
+
+test('log URL hides a query string written into the path', () => {
+    const logged = formatRequestUrlForLog('http://h:5080', '/songs?token=secret');
+    assert.equal(logged, 'http://h:5080/songs?…');
+    assert.ok(!logged.includes('secret'));
+    assert.equal(formatRequestUrlForLog('http://h:5080', '/songs?a=1', 'b=2'), 'http://h:5080/songs?…');
+});
+
+test('log URL drops a fragment and keeps the marker only when a query was present', () => {
+    assert.equal(formatRequestUrlForLog('http://h:5080', '/songs#secret'), 'http://h:5080/songs');
+    assert.equal(formatRequestUrlForLog('http://h:5080', '/songs?token=secret#frag'), 'http://h:5080/songs?…');
+    assert.equal(formatRequestUrlForLog('http://h:5080', '/songs#frag?x=secret'), 'http://h:5080/songs');
+});
