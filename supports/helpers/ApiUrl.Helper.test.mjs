@@ -6,6 +6,7 @@ import {
     resolveApiBaseUrl,
     ANDROID_EMULATOR_API_URL,
     LOCALHOST_API_URL,
+    formatRequestUrlForLog,
 } from './ApiUrl.Helper.ts';
 
 test('Android in development defaults to the emulator host alias', () => {
@@ -48,4 +49,16 @@ test('production without a configured URL resolves to null', () => {
 
 test('production with a configured URL returns it', () => {
     assert.equal(resolveApiBaseUrl('https://api.example.com/', 'ios', false), 'https://api.example.com');
+});
+
+test('log URL is base URL plus path when there is no query string', () => {
+    assert.equal(formatRequestUrlForLog('http://h:5080', '/recognitions'), 'http://h:5080/recognitions');
+    assert.equal(formatRequestUrlForLog('http://h:5080', '/auth', null), 'http://h:5080/auth');
+    assert.equal(formatRequestUrlForLog('http://h:5080', '/auth', ''), 'http://h:5080/auth');
+});
+
+test('log URL hides the query string values', () => {
+    const logged = formatRequestUrlForLog('http://h:5080', '/songs', 'token=secret&page=2');
+    assert.equal(logged, 'http://h:5080/songs?…');
+    assert.ok(!logged.includes('secret'));
 });

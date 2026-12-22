@@ -23,3 +23,11 @@ export function resolveApiBaseUrl(configuredUrl: string | undefined, platform: s
     // The Android emulator reaches the host machine through 10.0.2.2; iOS simulator shares the host's network.
     return platform === 'android' ? ANDROID_EMULATOR_API_URL : LOCALHOST_API_URL;
 }
+
+/**
+ * URL for log lines: base URL and path only. A query string is replaced with "?…"
+ * so values passed in it never reach the logs.
+ */
+export function formatRequestUrlForLog(baseUrl: string, url: string, queryString?: string | null): string {
+    return baseUrl + url + (queryString ? '?…' : '');
+}

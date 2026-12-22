@@ -1,7 +1,9 @@
 import { ApiMethodsEnum } from '../enums/ApiMethods.Enum';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
-import { API_URL_MISSING_MESSAGE, resolveApiBaseUrl } from './ApiUrl.Helper';
+import { API_URL_MISSING_MESSAGE, formatRequestUrlForLog, resolveApiBaseUrl } from './ApiUrl.Helper';
+
+const HEALTH_CHECK_TIMEOUT_MS = 5000;
 
 // Keep the literal dotted access: Expo only inlines process.env.EXPO_PUBLIC_* member expressions.
 export function getApiBaseUrl(): string | null {
@@ -34,13 +36,16 @@ export async function logApiDiagnostics(): Promise<void> {
     if (__DEV__) {
         const healthUrl = baseUrl + '/health';
         const abortController = new AbortController();
-        const timeout = setTimeout(() => abortController.abort(), 5000);
+        const timeout = setTimeout(() => abortController.abort(), HEALTH_CHECK_TIMEOUT_MS);
         try {
             const response = await fetch(healthUrl, { signal: abortController.signal });
             console.log('[API] base URL ' + baseUrl + ' | GET ' + healthUrl + ' -> ' + response.status);
         }
         catch (error: any) {
-            console.log('[API] base URL ' + baseUrl + ' | GET ' + healthUrl + ' -> network error: ' + (error?.message ?? error));
+            const outcome = abortController.signal.aborted
+                ? 'timed out after ' + HEALTH_CHECK_TIMEOUT_MS / 1000 + ' s'
+                : 'network error: ' + (error?.message ?? error);
+            console.log('[API] base URL ' + baseUrl + ' | GET ' + healthUrl + ' -> ' + outcome);
         }
         finally {
             clearTimeout(timeout);
@@ -85,13 +90,13 @@ async function processRequest(url: string, method: ApiMethodsEnum, abortSignal: 
         .then(
             (response) => {
                 if (__DEV__) {
-                    console.log('[API] ' + method + ' ' + requestUrl + ' -> ' + response.status);
+                    console.log('[API] ' + method + ' ' + formatRequestUrlForLog(baseUrl, url, queryString) + ' -> ' + response.status);
                 }
                 return response;
             },
             (error) => {
                 if (__DEV__) {
-                    console.log('[API] ' + method + ' ' + requestUrl + ' -> network error: ' + (error?.message ?? error));
+                    console.log('[API] ' + method + ' ' + formatRequestUrlForLog(baseUrl, url, queryString) + ' -> network error: ' + (error?.message ?? error));
                 }
                 throw error;
             })
