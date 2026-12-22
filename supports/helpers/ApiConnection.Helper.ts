@@ -2,6 +2,7 @@ import { ApiMethodsEnum } from '../enums/ApiMethods.Enum';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { API_URL_MISSING_MESSAGE, formatRequestUrlForLog, resolveApiBaseUrl } from './ApiUrl.Helper';
+import { extractServerMessage } from './ServerMessage.Helper';
 
 const HEALTH_CHECK_TIMEOUT_MS = 5000;
 
@@ -134,8 +135,7 @@ function processServerCommunicationError(err: any, message: string = "Server com
 }
 
 function processWarning(err: any, message: string = "Warning") {
-    err.json().then((serverMessage: any) => {
-        let warningMessage: string = JSON.parse(serverMessage) ? JSON.parse(serverMessage) : message;
-        console.log("⚠️ " + warningMessage);
+    err.text().then((body: string) => {
+        console.log("⚠️ " + (extractServerMessage(body) ?? message));
     }).catch(() => processServerCommunicationError(err));
 }
