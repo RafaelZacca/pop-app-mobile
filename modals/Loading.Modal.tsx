@@ -58,7 +58,6 @@ type SendResult = { song: SongModel } | { failure: RecognitionFailure };
 
 const LoadingModal: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'LoadingModal'>>();
-  const recordingRef = useRef<Audio.Recording | null>(null);
   const abortControllerRef = useRef(new AbortController());
   const listeningRef = useRef(false);
   const [failure, setFailure] = useState<RecognitionFailureKind | null>(null);
@@ -66,10 +65,8 @@ const LoadingModal: React.FC = () => {
   useEffect(() => {
     listen();
 
-    return () => {
-      abortControllerRef.current.abort();
-      releaseRecording(recordingRef.current);
-    };
+    // Aborting ends the run; recordClip then releases the recording it made.
+    return () => abortControllerRef.current.abort();
   }, []);
 
   // One listen run: records and sends clips until a song is recognised or a failure ends
@@ -136,9 +133,22 @@ const LoadingModal: React.FC = () => {
 
   // Records one clip. A denied permission or a recording that can't start is a microphone
   // failure; a finished recording that can't be read is any other failure. Returns null
-  // when the modal was closed. The microphone is always released before returning.
+  // when the modal was closed. This function is the only owner of the recording it makes
+  // and releases it exactly once on every path out (expo-av allows only one prepared
+  // recording at a time).
   const recordClip = async (signal: AbortSignal): Promise<RecordedClip | RecordingFailure | null> => {
     let recording: Audio.Recording | null = null;
+    let released = false;
+    const release = async () => {
+      if (recording === null || released) return;
+      released = true;
+      await recording.stopAndUnloadAsync();
+    };
+    // Stops and unloads without uploading, for the paths that give the recording up.
+    const releaseQuietly = () => {
+      release().catch(() => {});
+    };
+
     try {
       const permission = await Audio.requestPermissionsAsync();
       if (signal.aborted) return null;
@@ -152,20 +162,18 @@ const LoadingModal: React.FC = () => {
       if (signal.aborted) return null;
 
       recording = new Audio.Recording();
-      // Kept before preparing, so closing the modal at any point releases it.
-      recordingRef.current = recording;
       await recording.prepareToRecordAsync(AudioOptions);
       if (signal.aborted) {
-        releaseRecording(recording);
+        releaseQuietly();
         return null;
       }
       await recording.startAsync();
       if (signal.aborted) {
-        releaseRecording(recording);
+        releaseQuietly();
         return null;
       }
     } catch (error) {
-      releaseRecording(recording);
+      releaseQuietly();
       if (signal.aborted) return null;
       return { kind: 'microphone', reason: 'recording could not start (' + describeErrorName(error) + ')' };
     }
@@ -173,15 +181,12 @@ const LoadingModal: React.FC = () => {
     try {
       await waitUnlessAborted(RECORDING_DURATION_MS, signal);
     } catch {
-      releaseRecording(recording);
+      releaseQuietly();
       return null;
     }
 
     try {
-      if (recordingRef.current === recording) {
-        recordingRef.current = null;
-      }
-      await recording.stopAndUnloadAsync();
+      await release();
       if (signal.aborted) return null;
 
       const uri = recording.getURI();
@@ -191,7 +196,6 @@ const LoadingModal: React.FC = () => {
       if (signal.aborted) return null;
       return { base64 };
     } catch (error) {
-      releaseRecording(recording);
       if (signal.aborted) return null;
       return { kind: 'other', reason: 'recording could not be read (' + describeErrorName(error) + ')' };
     }
@@ -204,16 +208,6 @@ const LoadingModal: React.FC = () => {
     } catch (error) {
       return { failure: classifyRecognitionError(error) };
     }
-  };
-
-  // Stops and unloads a recording without uploading it. Safe to call more than once:
-  // expo-av allows only one prepared recording at a time, so every path out of a
-  // recording releases it.
-  const releaseRecording = (recording: Audio.Recording | null) => {
-    if (recordingRef.current === recording) {
-      recordingRef.current = null;
-    }
-    recording?.stopAndUnloadAsync().catch(() => {});
   };
 
   const close = () => navigation.goBack();
