@@ -397,6 +397,48 @@ test('waitUnlessAborted rejects with an AbortError when aborted mid-wait', async
     }
 });
 
+test('waitUnlessAborted removes its abort listener when the time is up', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const controller = new AbortController();
+    const added = mock.method(controller.signal, 'addEventListener');
+    const removed = mock.method(controller.signal, 'removeEventListener');
+    try {
+        const wait = waitUnlessAborted(RETRY_PAUSE_MS, controller.signal);
+        assert.equal(added.mock.callCount(), 1);
+        assert.equal(removed.mock.callCount(), 0);
+        mock.timers.tick(RETRY_PAUSE_MS);
+        await wait;
+        assert.equal(removed.mock.callCount(), 1);
+        assert.deepEqual(removed.mock.calls[0].arguments, ['abort', added.mock.calls[0].arguments[1]]);
+    }
+    finally {
+        added.mock.restore();
+        removed.mock.restore();
+        mock.timers.reset();
+    }
+});
+
+test('waitUnlessAborted clears its timer when aborted', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const scheduled = mock.method(globalThis, 'setTimeout');
+    const cleared = mock.method(globalThis, 'clearTimeout');
+    try {
+        const controller = new AbortController();
+        const wait = waitUnlessAborted(RECORDING_DURATION_MS, controller.signal);
+        assert.equal(scheduled.mock.callCount(), 1);
+        assert.equal(cleared.mock.callCount(), 0);
+        controller.abort();
+        await assert.rejects(wait, { name: 'AbortError' });
+        assert.equal(cleared.mock.callCount(), 1);
+        assert.deepEqual(cleared.mock.calls[0].arguments, [scheduled.mock.calls[0].result]);
+    }
+    finally {
+        scheduled.mock.restore();
+        cleared.mock.restore();
+        mock.timers.reset();
+    }
+});
+
 test('waitUnlessAborted rejects at once when the signal is already aborted', async () => {
     const controller = new AbortController();
     controller.abort();
