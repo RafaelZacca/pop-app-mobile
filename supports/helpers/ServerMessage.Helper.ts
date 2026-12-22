@@ -52,5 +52,11 @@ function limitLength(message: string): string {
     if (message.length <= MAX_SERVER_MESSAGE_LENGTH) {
         return message;
     }
-    return message.slice(0, MAX_SERVER_MESSAGE_LENGTH - 1) + '…';
+    let end = MAX_SERVER_MESSAGE_LENGTH - 1;
+    // Don't cut between the two halves of a surrogate pair (an emoji, for example).
+    const lastCode = message.charCodeAt(end - 1);
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+        end--;
+    }
+    return message.slice(0, end) + '…';
 }

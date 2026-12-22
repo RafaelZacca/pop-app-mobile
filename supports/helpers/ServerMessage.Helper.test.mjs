@@ -39,7 +39,7 @@ test('a markup body, such as a proxy error page, gives null', () => {
 
 test('long messages are cut to MAX_SERVER_MESSAGE_LENGTH characters ending in an ellipsis', () => {
     const long = 'x'.repeat(5000);
-    for (const body of [long, JSON.stringify(long), JSON.stringify({ message: long })]) {
+    for (const body of [long, JSON.stringify(long), JSON.stringify({ message: long }), JSON.stringify({ title: long })]) {
         const message = extractServerMessage(body);
         assert.equal(message.length, MAX_SERVER_MESSAGE_LENGTH);
         assert.ok(message.endsWith('…'));
@@ -47,4 +47,11 @@ test('long messages are cut to MAX_SERVER_MESSAGE_LENGTH characters ending in an
     }
     const exact = 'y'.repeat(MAX_SERVER_MESSAGE_LENGTH);
     assert.equal(extractServerMessage(exact), exact);
+});
+
+test('capping never splits an emoji into a lone surrogate', () => {
+    const message = extractServerMessage('😀'.repeat(150));
+    assert.ok(message.isWellFormed());
+    assert.ok(message.length <= MAX_SERVER_MESSAGE_LENGTH);
+    assert.ok(message.endsWith('😀…'));
 });
