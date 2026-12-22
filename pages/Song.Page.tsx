@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, Text, View, Image, StatusBar, ImageBackground } from 'react-native';
+import { StyleSheet, Text, View, Image, ImageBackground } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types';
 import { ButtonControl } from '../components/ButtonControl';
@@ -23,6 +24,7 @@ const SongPage: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute(); // by default, useRoute is loosely typed — you can use generics if needed
   const song = route.params as SongModel;
+  const insets = useSafeAreaInsets();
 
   const [animation] = useState<any>(animations[Math.floor(Math.random() * animations.length)]);
 
@@ -36,7 +38,7 @@ const SongPage: React.FC = () => {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
       <View style={styles.safeArea}>
         <ButtonControl onPress={goBack}>
           <View style={styles.header}>
@@ -85,8 +87,7 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         flexDirection: 'column',
-        backgroundColor: '#0B0A27',
-        paddingTop: StatusBar.currentHeight
+        backgroundColor: '#0B0A27'
     },
     safeArea: {
         flex: 1,

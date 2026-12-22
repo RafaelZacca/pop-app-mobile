@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, View, Image, StatusBar, ImageBackground } from 'react-native';
+import { StyleSheet, Text, View, Image, ImageBackground } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ButtonControl } from '../components/ButtonControl';
 import { Phrases } from '../supports/constants/Phrases.Constant';
 
 const HomePage: React.FC = () => {
   const navigation = useNavigation<any>(); // 👈 If you want to type this later, let me know
+  const insets = useSafeAreaInsets();
   const [phrase, setPhrase] = useState<string | null>(null);
 
   useEffect(() => {
@@ -32,7 +34,7 @@ const HomePage: React.FC = () => {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
       <View style={styles.safeArea}>
         <View style={styles.header}>
           <Image
@@ -71,7 +73,6 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'column',
     backgroundColor: '#0B0A27',
-    paddingTop: StatusBar.currentHeight,
   },
   safeArea: {
     flex: 1,
