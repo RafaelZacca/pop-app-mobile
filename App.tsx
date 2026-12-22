@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { LogBox } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import SongPage from './pages/Song.Page';
@@ -46,27 +47,29 @@ const App = () => {
   }, []);
 
   return (
-    <NavigationContainer>
-      <Stack.Navigator
-        initialRouteName="HomePage"
-        screenOptions={{ headerShown: false }}
-      >
-        <Stack.Screen name="HomePage" component={HomePage} />
-        <Stack.Screen name="SongPage" component={SongPage} />
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <NavigationContainer>
+        <Stack.Navigator
+          initialRouteName="HomePage"
+          screenOptions={{ headerShown: false }}
+        >
+          <Stack.Screen name="HomePage" component={HomePage} />
+          <Stack.Screen name="SongPage" component={SongPage} />
 
-        {/* Modals */}
-        <Stack.Screen
-          name="LoadingModal"
-          component={LoadingModal}
-          options={{ presentation: 'modal' }}
-        />
-        <Stack.Screen
-          name="RecommendationsModal"
-          component={RecommendationsModal}
-          options={{ presentation: 'modal' }}
-        />
-      </Stack.Navigator>
-    </NavigationContainer>
+          {/* Modals */}
+          <Stack.Screen
+            name="LoadingModal"
+            component={LoadingModal}
+            options={{ presentation: 'modal' }}
+          />
+          <Stack.Screen
+            name="RecommendationsModal"
+            component={RecommendationsModal}
+            options={{ presentation: 'modal' }}
+          />
+        </Stack.Navigator>
+      </NavigationContainer>
+    </GestureHandlerRootView>
   );
 };
 

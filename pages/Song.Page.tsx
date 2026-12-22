@@ -1,15 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, Text, View, Image, StatusBar, ImageBackground } from 'react-native';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { StyleSheet, Text, View, Image, ImageBackground } from 'react-native';
+import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types';
 import { ButtonControl } from '../components/ButtonControl';
 import LottieView from 'lottie-react-native';
 import { BouncingUpControl } from '../components/BouncingUpControl';
 import { Directions, FlingGestureHandler, State as GestureState } from 'react-native-gesture-handler';
-import SongModel from '../models/Song.Model';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'SongPage'>;
+type SongRouteProp = RouteProp<RootStackParamList, 'SongPage'>;
 
 const animations = [
   require('./../resources/animations/walking.json'),
@@ -21,8 +22,9 @@ const animations = [
 
 const SongPage: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
-  const route = useRoute(); // by default, useRoute is loosely typed — you can use generics if needed
-  const song = route.params as SongModel;
+  const route = useRoute<SongRouteProp>();
+  const song = route.params;
+  const insets = useSafeAreaInsets();
 
   const [animation] = useState<any>(animations[Math.floor(Math.random() * animations.length)]);
 
@@ -36,7 +38,7 @@ const SongPage: React.FC = () => {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
       <View style={styles.safeArea}>
         <ButtonControl onPress={goBack}>
           <View style={styles.header}>
@@ -72,7 +74,7 @@ const SongPage: React.FC = () => {
               <BouncingUpControl style={styles.bouncingControl}>
                 <Image style={styles.bouncingIcon} source={require('./../resources/images/up_arrow.png')} />
               </BouncingUpControl>
-              <Text style={styles.recommendationsText}>RECOMENDACIONES</Text>
+              <Text style={styles.recommendationsText}>Recomendaciones</Text>
             </View>
           </FlingGestureHandler>
         </View>
@@ -85,8 +87,7 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         flexDirection: 'column',
-        backgroundColor: '#0B0A27',
-        paddingTop: StatusBar.currentHeight
+        backgroundColor: '#0B0A27'
     },
     safeArea: {
         flex: 1,
@@ -95,11 +96,12 @@ const styles = StyleSheet.create({
     header: {
         height: 70,
         paddingTop: 20,
+        paddingBottom: 20,
         paddingLeft: 10,
         flexDirection: 'row',
         alignContent: 'flex-start',
         justifyContent: 'flex-start',
-        alignItems: 'flex-start',
+        alignItems: 'center',
     },
     backArrow: {
         height: 30,
@@ -109,9 +111,7 @@ const styles = StyleSheet.create({
     backHeaderText: {
         color: '#F1304D',
         fontSize: 19,
-        height: 30,
         marginLeft: 10,
-        textAlignVertical: 'center',
         textAlign: 'center'
     },
     body: {

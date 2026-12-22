@@ -3,16 +3,17 @@ import { StyleSheet, Text, View, ImageBackground, ScrollView, ActivityIndicator 
 import { Image } from 'react-native-elements';
 import LottieView from 'lottie-react-native';
 import { ButtonControl } from '../components/ButtonControl';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types';
 
 type RecommendationsModalNavigationProp = NativeStackNavigationProp<RootStackParamList, 'RecommendationsModal'>;
+type RecommendationsModalRouteProp = RouteProp<RootStackParamList, 'RecommendationsModal'>;
 
 const RecommendationsModal: React.FC = () => {
   const navigation = useNavigation<RecommendationsModalNavigationProp>();
-  const route = useRoute();
-  const { recognition: song, animation } = route.params as RootStackParamList['RecommendationsModal'];
+  const route = useRoute<RecommendationsModalRouteProp>();
+  const { recognition: song, animation } = route.params;
 
   const close = () => navigation.goBack();
 

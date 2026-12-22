@@ -37,7 +37,7 @@ const AudioOptions: Audio.RecordingOptions = {
   
 
 const LoadingModal: React.FC = () => {
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'LoadingModal'>>();
   const recordingRef = useRef<Audio.Recording | null>(null);
   const [recordUri, setRecordUri] = useState<string | null>(null);
   const abortControllerRef = useRef(new AbortController());
@@ -117,9 +117,11 @@ const LoadingModal: React.FC = () => {
 
   return (
     <View style={styles.modal}>
-      <ButtonControl onPress={close}>
-        <Image source={require('./../resources/images/close_button.png')} style={styles.closeButton} />
-      </ButtonControl>
+      <View style={styles.closeButtonContainer}>
+        <ButtonControl onPress={close}>
+          <Image source={require('./../resources/images/close_button.png')} style={styles.closeButton} />
+        </ButtonControl>
+      </View>
 
       <View style={styles.animationContainer}>
         <LottieView
@@ -145,6 +147,9 @@ const styles = StyleSheet.create({
     marginTop: 40,
     borderRadius: 20,
     padding: 20,
+  },
+  closeButtonContainer: {
+    alignSelf: 'flex-end',
   },
   closeButton: {
     height: 35,

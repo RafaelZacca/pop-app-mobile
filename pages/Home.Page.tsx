@@ -1,11 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, View, Image, StatusBar, ImageBackground } from 'react-native';
+import { StyleSheet, Text, View, Image, ImageBackground } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { RootStackParamList } from '../types';
 import { ButtonControl } from '../components/ButtonControl';
 import { Phrases } from '../supports/constants/Phrases.Constant';
 
+type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'HomePage'>;
+
 const HomePage: React.FC = () => {
-  const navigation = useNavigation<any>(); // 👈 If you want to type this later, let me know
+  const navigation = useNavigation<NavigationProp>();
+  const insets = useSafeAreaInsets();
   const [phrase, setPhrase] = useState<string | null>(null);
 
   useEffect(() => {
@@ -32,7 +38,7 @@ const HomePage: React.FC = () => {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
       <View style={styles.safeArea}>
         <View style={styles.header}>
           <Image
@@ -53,9 +59,9 @@ const HomePage: React.FC = () => {
               </Text>
             </View>
             <View style={styles.bottomBody}>
-              <ButtonControl onPress={start}>
+              <ButtonControl onPress={start} iosStyle={styles.letsStartTouchable}>
                 <View style={styles.letsStartButton}>
-                  <Text style={styles.letsStartButtonText}>ESCUCHAR</Text>
+                  <Text style={styles.letsStartButtonText}>Escuchar</Text>
                 </View>
               </ButtonControl>
             </View>
@@ -71,7 +77,6 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'column',
     backgroundColor: '#0B0A27',
-    paddingTop: StatusBar.currentHeight,
   },
   safeArea: {
     flex: 1,
@@ -127,17 +132,20 @@ const styles = StyleSheet.create({
     width: 100,
     margin: 20,
   },
+  letsStartTouchable: {
+    borderRadius: 22.5,
+  },
   letsStartButton: {
     width: 170,
     backgroundColor: '#F1304D',
     height: 45,
     borderRadius: 22.5,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   letsStartButtonText: {
     color: '#fff',
     fontSize: 20,
-    height: 45,
-    textAlignVertical: 'center',
     textAlign: 'center',
   },
 });
