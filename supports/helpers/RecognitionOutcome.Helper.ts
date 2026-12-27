@@ -1,0 +1,311 @@
+// The Loading modal's listen run: what it does after a failed recognition attempt, its log
+// lines, and the run itself with its side effects passed in. Keep this module free of
+// imports: it is unit-tested directly with Node's type stripping (see
+// RecognitionOutcome.Helper.test.mjs).
+
+// Attempts in one listen run for a recording the service couldn't recognise (404 or 422).
+export const MAX_LISTEN_ATTEMPTS = 3;
+// Pause before recording again after an unrecognised attempt.
+export const RETRY_PAUSE_MS = 2000;
+// Length of each recording sent for recognition.
+export const RECORDING_DURATION_MS = 20000;
+
+export type RecognitionFailureKind =
+    | 'noMatch'
+    | 'unusableAudio'
+    | 'unauthorized'
+    | 'serviceUnavailable'
+    | 'serviceTimeout'
+    | 'network'
+    | 'microphone'
+    | 'other';
+
+export type RecognitionFailure = {
+    kind: RecognitionFailureKind;
+    // Short, log-safe description: "HTTP <status>", "network error" or "unexpected error (<name>)".
+    description: string;
+};
+
+export type RecognitionNextStep = 'listenAgain' | 'renewSession' | 'stop';
+
+const KIND_BY_STATUS: Record<number, RecognitionFailureKind> = {
+    401: 'unauthorized',
+    404: 'noMatch',
+    422: 'unusableAudio',
+    502: 'serviceUnavailable',
+    504: 'serviceTimeout',
+};
+
+/**
+ * Classifies what a failed recognition request threw: an HTTP error response (anything
+ * with a numeric status), a network failure (fetch rejects with a TypeError) or anything
+ * else. Only the status and the error's name are read, never a body or a message, so the
+ * description can't carry a token, audio data or a file path.
+ */
+export function classifyRecognitionError(error: unknown): RecognitionFailure {
+    const status = (error as { status?: unknown } | null | undefined)?.status;
+    if (typeof status === 'number') {
+        return { kind: KIND_BY_STATUS[status] ?? 'other', description: 'HTTP ' + status };
+    }
+    if (error instanceof TypeError) {
+        return { kind: 'network', description: 'network error' };
+    }
+    return { kind: 'other', description: 'unexpected error (' + describeErrorName(error) + ')' };
+}
+
+/**
+ * What to do after a failed attempt. An unrecognised recording is recorded again until
+ * MAX_LISTEN_ATTEMPTS is reached. A rejected session is renewed once per listen run.
+ * Every other failure stops the run at once.
+ */
+export function nextStep(kind: RecognitionFailureKind, attempt: number, sessionRenewed: boolean): RecognitionNextStep {
+    if (kind === 'unauthorized' && !sessionRenewed) {
+        return 'renewSession';
+    }
+    if ((kind === 'noMatch' || kind === 'unusableAudio') && attempt < MAX_LISTEN_ATTEMPTS) {
+        return 'listenAgain';
+    }
+    return 'stop';
+}
+
+/** Log line for an attempt that failed but doesn't end the run. */
+export function formatAttemptFailedLine(attempt: number, description: string, step: 'listenAgain' | 'renewSession'): string {
+    const next = step === 'listenAgain'
+        ? 'listening again in ' + RETRY_PAUSE_MS / 1000 + ' s'
+        : 'signing in again and resending the recording';
+    return '[Recognition] attempt ' + attempt + '/' + MAX_LISTEN_ATTEMPTS + ' failed: ' + description + ', ' + next;
+}
+
+/** Log line for the failure that ends the run. */
+export function formatStoppedLine(attempt: number, description: string): string {
+    return '[Recognition] stopped after attempt ' + attempt + ': ' + description;
+}
+
+/** Log line for a run that ends because the recording couldn't be made or read. */
+export function formatRecordingStoppedLine(attempt: number, reason: string): string {
+    return '[Recognition] stopped before sending attempt ' + attempt + ': ' + reason;
+}
+
+/** The error's name only (for example "AbortError"), or its type when it has none. */
+export function describeErrorName(error: unknown): string {
+    if (error instanceof Error) {
+        return error.name || 'Error';
+    }
+    const name = (error as { name?: unknown } | null | undefined)?.name;
+    if (typeof name === 'string' && name) {
+        return name;
+    }
+    return error === null ? 'null' : typeof error;
+}
+
+/**
+ * Resolves after ms milliseconds. Rejects with an AbortError as soon as the signal is
+ * aborted (at once if it already is), so a closed screen doesn't keep waiting.
+ */
+export function waitUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+        if (signal.aborted) {
+            reject(createAbortError());
+            return;
+        }
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(createAbortError());
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal.addEventListener('abort', onAbort, { once: true });
+    });
+}
+
+function createAbortError(): Error {
+    const error = new Error('Aborted');
+    error.name = 'AbortError';
+    return error;
+}
+
+/** One recording, as the listen run uses it. */
+export type ClipRecording = {
+    prepare: () => Promise<void>;
+    start: () => Promise<void>;
+    stopAndUnload: () => Promise<void>;
+    // Reads the finished recording as base64. Only called after stopAndUnload.
+    readBase64: () => Promise<string>;
+};
+
+/** Access to the microphone. */
+export type ClipRecorder = {
+    // Resolves true when the microphone may be used.
+    requestPermission: () => Promise<boolean>;
+    setAudioMode: () => Promise<void>;
+    createRecording: () => ClipRecording;
+};
+
+/** The side effects of a listen run, so the run itself has none of its own. */
+export type ListenRunEffects<Song> = {
+    record: ClipRecorder;
+    // Sends a recording for recognition; rejects with what the request threw.
+    upload: (base64: string, signal: AbortSignal) => Promise<Song>;
+    // Signs in again. Expected not to throw.
+    authenticate: (signal: AbortSignal) => Promise<void>;
+    // Resolves after ms; rejects as soon as the signal is aborted (see waitUnlessAborted).
+    wait: (ms: number, signal: AbortSignal) => Promise<void>;
+    navigate: (song: Song) => void;
+    // null while listening, the failure kind once the run has stopped.
+    setFailure: (kind: RecognitionFailureKind | null) => void;
+    log: {
+        // An attempt failed and the run goes on (development only).
+        retry: (line: string) => void;
+        // The run gave up: exactly one line per stopped run.
+        stop: (line: string) => void;
+    };
+};
+
+type RecordedClip = { base64: string };
+type RecordingFailure = { kind: RecognitionFailureKind; reason: string };
+type SendResult<Song> = { song: Song } | { failure: RecognitionFailure };
+
+/**
+ * One listen run: records and sends clips until a song is recognised or a failure ends
+ * the run (see nextStep). Aborting the signal ends the run at its next step without
+ * uploading, logging or changing state, and releases the recording in progress.
+ */
+export async function runListen<Song>(effects: ListenRunEffects<Song>, signal: AbortSignal): Promise<void> {
+    effects.setFailure(null);
+
+    let attempt = 1;
+    let sessionRenewed = false;
+    try {
+        while (true) {
+            const clip = await recordClip(effects.record, effects.wait, signal);
+            if (signal.aborted || clip === null) return;
+            if ('reason' in clip) {
+                effects.log.stop(formatRecordingStoppedLine(attempt, clip.reason));
+                effects.setFailure(clip.kind);
+                return;
+            }
+
+            let result = await sendRecording(effects.upload, clip.base64, signal);
+            if (signal.aborted) return;
+            if ('failure' in result && nextStep(result.failure.kind, attempt, sessionRenewed) === 'renewSession') {
+                // The session was rejected: sign in again once in this run and resend the same
+                // recording, without recording again and without using up an attempt.
+                effects.log.retry(formatAttemptFailedLine(attempt, result.failure.description, 'renewSession'));
+                await effects.authenticate(signal);
+                if (signal.aborted) return;
+                sessionRenewed = true;
+                result = await sendRecording(effects.upload, clip.base64, signal);
+                if (signal.aborted) return;
+            }
+            if ('song' in result) {
+                effects.navigate(result.song);
+                return;
+            }
+
+            const step = nextStep(result.failure.kind, attempt, sessionRenewed);
+            if (step !== 'listenAgain') {
+                effects.log.stop(formatStoppedLine(attempt, result.failure.description));
+                effects.setFailure(result.failure.kind);
+                return;
+            }
+
+            effects.log.retry(formatAttemptFailedLine(attempt, result.failure.description, step));
+            await effects.wait(RETRY_PAUSE_MS, signal);
+            attempt++;
+        }
+    }
+    catch (error) {
+        if (signal.aborted) return;
+        effects.log.stop(formatStoppedLine(attempt, classifyRecognitionError(error).description));
+        effects.setFailure('other');
+    }
+}
+
+/**
+ * Records one clip. A denied permission or a recording that can't start is a microphone
+ * failure; a finished recording that can't be read is any other failure. Returns null
+ * when the signal was aborted. This function is the only owner of the recording it makes
+ * and releases it exactly once on every path out (expo-av allows only one prepared
+ * recording at a time).
+ */
+async function recordClip(
+    recorder: ClipRecorder,
+    wait: ListenRunEffects<unknown>['wait'],
+    signal: AbortSignal,
+): Promise<RecordedClip | RecordingFailure | null> {
+    let recording: ClipRecording | null = null;
+    let released = false;
+    const release = async () => {
+        if (recording === null || released) return;
+        released = true;
+        await recording.stopAndUnload();
+    };
+    // Stops and unloads without uploading, for the paths that give the recording up.
+    const releaseQuietly = () => {
+        release().catch(() => {});
+    };
+
+    try {
+        const granted = await recorder.requestPermission();
+        if (signal.aborted) return null;
+        if (!granted) {
+            return { kind: 'microphone', reason: 'microphone permission denied' };
+        }
+        await recorder.setAudioMode();
+        if (signal.aborted) return null;
+
+        recording = recorder.createRecording();
+        await recording.prepare();
+        if (signal.aborted) {
+            releaseQuietly();
+            return null;
+        }
+        await recording.start();
+        if (signal.aborted) {
+            releaseQuietly();
+            return null;
+        }
+    }
+    catch (error) {
+        releaseQuietly();
+        if (signal.aborted) return null;
+        return { kind: 'microphone', reason: 'recording could not start (' + describeErrorName(error) + ')' };
+    }
+
+    try {
+        await wait(RECORDING_DURATION_MS, signal);
+    }
+    catch {
+        releaseQuietly();
+        return null;
+    }
+
+    try {
+        await release();
+        if (signal.aborted) return null;
+
+        const base64 = await recording.readBase64();
+        if (signal.aborted) return null;
+        return { base64 };
+    }
+    catch (error) {
+        if (signal.aborted) return null;
+        return { kind: 'other', reason: 'recording could not be read (' + describeErrorName(error) + ')' };
+    }
+}
+
+async function sendRecording<Song>(
+    upload: ListenRunEffects<Song>['upload'],
+    base64: string,
+    signal: AbortSignal,
+): Promise<SendResult<Song>> {
+    try {
+        const song = await upload(base64, signal);
+        return { song };
+    }
+    catch (error) {
+        return { failure: classifyRecognitionError(error) };
+    }
+}
