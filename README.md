@@ -15,6 +15,7 @@ The App follows this design (also built by me) that was used to guide the develo
 - [Expo SDK 52](https://docs.expo.dev/)
 - [Lottie Animations](https://github.com/lottie-react-native/lottie-react-native)
 - Audio recording with [expo-av](https://docs.expo.dev/versions/latest/sdk/av/)
+- Spanish or English UI, chosen from the device with [expo-localization](https://docs.expo.dev/versions/v52.0.0/sdk/localization/) and [i18n-js](https://github.com/fnando/i18n)
 - Live connection with a backend API for recognition and recommendation
 
 ---
@@ -138,6 +139,26 @@ In production mode (`npx expo start --no-dev --minify` or a build) there are no 
 
 ---
 
+## 🌍 Languages
+
+The app shows its text in Spanish or English. The language is chosen once, when the app starts, and stays the same until the app is fully closed and opened again; there is no in-app setting.
+
+1. The device's first preferred language: Spanish (`es`, `es-*`) or English (`en`, `en-*`) is used as is.
+2. Any other language: Spanish if the device's time zone is in a Spanish-speaking country (the list, with legacy aliases, is `SPANISH_TIME_ZONES` in `supports/helpers/AppLanguage.Helper.ts`), otherwise English.
+3. No language or time zone reported: English.
+
+The text lives in `resources/translations/es.json` and `resources/translations/en.json`; song names and artists are shown as the API sends them. Messages quoted elsewhere in this README are the Spanish text.
+
+### Adding a string
+1. Add the key with its text to **both** files, in the same place.
+2. Use it in the screen with `t('section.key')` from `supports/helpers/Translation.Helper.ts`.
+3. `npm run typecheck` fails if a key is in one file but not the other, and the unit tests fail if a screen uses a key that doesn't exist or holds text of its own.
+
+### Microphone permission text
+For native builds, iOS shows the microphone prompt text from `resources/translations/permissions/` (Spanish or English, English for any other language), set through `locales` and `ios.infoPlist` in `app.json`. Expo Go shows its own prompt text, and Android writes the dialog itself in the device language.
+
+---
+
 ## 🌐 API References
 
 This project requires the [PopApp Backend API](https://github.com/RafaelZacca/pop-app-api) to work correctly.
@@ -190,9 +211,10 @@ npx expo start --no-dev --minify
 ├── modals                # Modal screens (e.g., recommendations)
 ├── pages                 # Main application pages
 ├── models                # TypeScript interfaces for API models
-├── resources             # Images and animations
+├── resources             # Images, animations and UI text
 │   ├── animations
-│   └── images
+│   ├── images
+│   └── translations      # es.json and en.json (UI text), permissions/ (iOS microphone text)
 ├── services              # API communication logic
 ├── supports              # Utilities, constants, helpers
 ├── App.tsx               # Entry point
