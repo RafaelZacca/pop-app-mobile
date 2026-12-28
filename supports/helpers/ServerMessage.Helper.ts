@@ -60,3 +60,7 @@ function limitLength(message: string): string {
     }
     return message.slice(0, end) + '…';
 }
+
+export function qaUntested(value: number): number {
+    return value * 2;
+}
