@@ -1,4 +1,4 @@
-export default class UserModel {
+export default interface UserModel {
     userName: string;
     password: string;
 }

@@ -1,4 +1,4 @@
-export default class ImageModel {
+export default interface ImageModel {
     id: number;
     url: string;
     height: number;
