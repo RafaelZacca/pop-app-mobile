@@ -21,6 +21,7 @@ import {
   waitUnlessAborted,
 } from '../supports/helpers/RecognitionOutcome.Helper';
 import { authenticate } from '../supports/helpers/Authentication.Helper';
+import { isRecognizedSong } from '../supports/helpers/SongResponse.Helper';
 import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../supports/constants/RecognitionErrors.Constant';
 
 const AudioOptions: Audio.RecordingOptions = {
@@ -102,6 +103,7 @@ const LoadingModal: React.FC = () => {
     record: clipRecorder,
     upload: (base64, key, signal) => sendMusicAndRecognizeSong({ base64 } as RecognitionModel, key, signal),
     createKey: () => Crypto.randomUUID(),
+    isSong: isRecognizedSong,
     authenticate: (signal) => authenticate(signal),
     wait: waitUnlessAborted,
     // The modal gives its place to the song, so going back from SongPage lands on Home.

@@ -21,7 +21,7 @@ import {
 } from './RecognitionOutcome.Helper.ts';
 import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../constants/RecognitionErrors.Constant.ts';
 
-const ALL_KINDS = ['noMatch', 'unusableAudio', 'unauthorized', 'serviceUnavailable', 'serviceTimeout', 'uploadTimeout', 'network', 'microphone', 'other'];
+const ALL_KINDS = ['noMatch', 'unusableAudio', 'unauthorized', 'serviceUnavailable', 'serviceTimeout', 'uploadTimeout', 'network', 'microphone', 'invalidResponse', 'other'];
 
 test('the run uses 3 attempts, a 2 s pause, 20 s recordings and a 30 s answer limit', () => {
     assert.equal(MAX_LISTEN_ATTEMPTS, 3);
@@ -113,11 +113,12 @@ test('service, request, network and microphone failures stop at once', () => {
 // Fake side effects for runListen. Every call is recorded in `calls`, in order. `uploads`
 // scripts what each upload does: a status (rejects with a Response, like apiPost), 'song'
 // (resolves), 'hang' (never answers; rejects with an AbortError once its signal is
-// aborted, like fetch), or an Error to reject with. `abortAt` aborts the run while that
-// effect is in progress (for example 'upload:2' aborts during the second upload). An
-// aborted upload rejects with an AbortError, like fetch, unless `answerAfterAbort` (a
-// response that was already on its way). Each upload's idempotency key is recorded in
-// `keys`, in order.
+// aborted, like fetch), { value } (resolves with that value, which is not a song unless
+// it is { title: 'Song' }), or an Error to reject with. `abortAt` aborts the run while
+// that effect is in progress (for example 'upload:2' aborts during the second upload).
+// An aborted upload rejects with an AbortError, like fetch, unless `answerAfterAbort`
+// (a response that was already on its way). Each upload's idempotency key is recorded
+// in `keys`, in order.
 function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null, authenticateError = null, answerAfterAbort = false } = {}) {
     const controller = new AbortController();
     const calls = [];
@@ -169,10 +170,12 @@ function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null,
                 throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
             }
             if (outcome === 'song') return { title: 'Song' };
+            if (outcome !== null && typeof outcome === 'object' && 'value' in outcome) return outcome.value;
             if (typeof outcome === 'number') throw new Response(null, { status: outcome });
             throw outcome ?? new Error('no scripted upload left');
         },
         createKey: () => 'key-' + (++keyCount),
+        isSong: (value) => value?.title === 'Song',
         authenticate: async () => {
             step('authenticate');
             if (authenticateError) throw authenticateError;
@@ -381,6 +384,16 @@ test('runListen: an upload that answers after the abort is ignored', async () =>
         assert.deepEqual(run.calls, RECORD(1), String(outcome));
         assert.deepEqual(run.failures, [null], String(outcome));
         assert.deepEqual(run.lines, { retry: [], stop: [] }, String(outcome));
+    }
+});
+
+test('runListen: a response that is not a song stops with invalidResponse', async () => {
+    for (const value of [null, {}, { title: 'x' }, '<html>QA</html>']) {
+        const run = fakeRun({ uploads: [{ value }, 'song'] });
+        await run.run();
+        assert.deepEqual(run.calls, RECORD(1), JSON.stringify(value));
+        assert.deepEqual(run.failures, [null, 'invalidResponse'], JSON.stringify(value));
+        assert.deepEqual(run.lines, { retry: [], stop: ['[Recognition] stopped after attempt 1: response is not a song'] });
     }
 });
 
@@ -856,6 +869,7 @@ test('every failure kind has Spanish copy, exactly as approved', () => {
         unauthorized: ['No pudimos iniciar tu sesión', 'Revisa tu conexión e inténtalo de nuevo.'],
         network: ['No pudimos conectar con el servidor', 'Revisa tu conexión e inténtalo de nuevo.'],
         other: ['Algo salió mal', 'Inténtalo de nuevo más tarde.'],
+        invalidResponse: ['Algo salió mal', 'Inténtalo de nuevo más tarde.'],
         microphone: ['No podemos usar el micrófono', 'Permite el acceso al micrófono en los ajustes e inténtalo de nuevo.'],
     };
     assert.deepEqual(Object.keys(RecognitionErrors).sort(), [...ALL_KINDS].sort());
@@ -881,6 +895,8 @@ test('the Loading modal runs runListen in a listen session with the real effects
     // Each recording is sent with its own key from the native random source.
     assert.match(source, /upload: \(base64, key, signal\) => sendMusicAndRecognizeSong\(/);
     assert.match(source, /createKey: \(\) => Crypto\.randomUUID\(\),/);
+    // A success response is shown only if it is a song.
+    assert.match(source, /isSong: isRecognizedSong,/);
     assert.match(source, /authenticate: \(signal\) => authenticate\(signal\),/);
     assert.match(source, /return permission\.granted;/);
     assert.match(source, /retry: \(line\) => \{\s*if \(__DEV__\) console\.log\(line\);\s*\}/);

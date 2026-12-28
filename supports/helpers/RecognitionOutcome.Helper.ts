@@ -21,12 +21,13 @@ export type RecognitionFailureKind =
     | 'uploadTimeout'
     | 'network'
     | 'microphone'
+    | 'invalidResponse'
     | 'other';
 
 export type RecognitionFailure = {
     kind: RecognitionFailureKind;
-    // Short, log-safe description: "HTTP <status>", "no response within <n> s", "network error"
-    // or "unexpected error (<name>)".
+    // Short, log-safe description: "HTTP <status>", "no response within <n> s", "network error",
+    // "response is not a song" or "unexpected error (<name>)".
     description: string;
 };
 
@@ -214,10 +215,13 @@ export type KeptUpload = { base64: string; key: string };
 /** The side effects of a listen run, so the run itself has none of its own. */
 export type ListenRunEffects<Song> = {
     record: ClipRecorder;
-    // Sends a recording with its idempotency key; rejects with what the request threw.
-    upload: (base64: string, key: string, signal: AbortSignal) => Promise<Song>;
+    // Sends a recording with its idempotency key; resolves with the parsed body, rejects with
+    // what the request threw.
+    upload: (base64: string, key: string, signal: AbortSignal) => Promise<unknown>;
     // A new idempotency key, one per recording.
     createKey: () => string;
+    // True when a success response is a song that can be shown.
+    isSong: (value: unknown) => value is Song;
     // Signs in again. Expected not to throw.
     authenticate: (signal: AbortSignal) => Promise<void>;
     // Resolves after ms; rejects as soon as the signal is aborted (see waitUnlessAborted).
@@ -423,11 +427,15 @@ async function sendRecording<Song>(
     signal: AbortSignal,
 ): Promise<SendResult<Song>> {
     try {
-        const song = await withUploadTimeout(
+        const value = await withUploadTimeout(
             (uploadSignal) => effects.upload(upload.base64, upload.key, uploadSignal),
             signal,
         );
-        return { song };
+        if (!effects.isSong(value)) {
+            // Only the verdict is logged, never the body.
+            return { failure: { kind: 'invalidResponse', description: 'response is not a song' } };
+        }
+        return { song: value };
     }
     catch (error) {
         return { failure: classifyRecognitionError(error) };
