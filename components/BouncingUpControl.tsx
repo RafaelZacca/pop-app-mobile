@@ -31,6 +31,7 @@ export const BouncingUpControl = (props: BouncingUpControlProps) => {
                 }
             )])
         ).start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the loop starts once on mount; bouncingAnim comes from useState and never changes
     }, [])
 
     return (

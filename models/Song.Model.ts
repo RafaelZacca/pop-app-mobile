@@ -5,5 +5,5 @@ export default interface SongModel {
     name: string;
     artistName: string;
     image?: ImageModel;
-    recommendedSongs?: Array<SongModel>;
+    recommendedSongs?: SongModel[];
 }

@@ -117,7 +117,7 @@ async function processRequest(url: string, method: ApiMethodsEnum, abortSignal: 
         .catch((error) => {
             try{
                 let errorCloned = error.clone();
-                if (showDefaultMsg == null || showDefaultMsg == true) {
+                if (showDefaultMsg == null || showDefaultMsg === true) {
                     if (error && error.bodyUsed !== null && !error.bodyUsed) {
                         processWarning(error);
                     }

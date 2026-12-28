@@ -107,6 +107,7 @@ const LoadingModal: React.FC = () => {
       session.end();
       memory.kept = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one listen session per mount; effects is rebuilt on every render, so listing it would restart recording
   }, []);
 
   const effects: ListenRunEffects<SongModel> = {
