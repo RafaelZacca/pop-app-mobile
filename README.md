@@ -144,8 +144,8 @@ In production mode (`npx expo start --no-dev --minify` or a build) there are no 
 The app shows its text in Spanish or English. The language is chosen once, when the app starts, and stays the same until the app is fully closed and opened again; there is no in-app setting.
 
 1. The device's first preferred language: Spanish (`es`, `es-*`) or English (`en`, `en-*`) is used as is.
-2. Any other language: Spanish if the device's time zone is in a Spanish-speaking country (the list, with legacy aliases, is `SPANISH_TIME_ZONES` in `supports/helpers/AppLanguage.Helper.ts`), otherwise English.
-3. No language or time zone reported: English.
+2. Any other language, or none reported: Spanish if the device's time zone is in a Spanish-speaking country (the list, with legacy aliases, is `SPANISH_TIME_ZONES` in `supports/helpers/AppLanguage.Helper.ts`), otherwise English.
+3. An unknown or missing time zone also gives English.
 
 The text lives in `resources/translations/es.json` and `resources/translations/en.json`; song names and artists are shown as the API sends them. Messages quoted elsewhere in this README are the Spanish text.
 
