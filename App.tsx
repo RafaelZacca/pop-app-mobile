@@ -34,7 +34,15 @@ const App = () => {
           screenOptions={{ headerShown: false }}
         >
           <Stack.Screen name="HomePage" component={HomePage} />
-          <Stack.Screen name="SongPage" component={SongPage} />
+          {/* iOS's built-in edge swipe doesn't start here, so SongPage uses the screens library's pan swipe, limited to the 50 pt next to the left edge so the swipe up to Recommendations still works. */}
+          <Stack.Screen
+            name="SongPage"
+            component={SongPage}
+            options={{
+              fullScreenGestureEnabled: true,
+              gestureResponseDistance: { end: 50 },
+            }}
+          />
 
           {/* Modals */}
           <Stack.Screen
