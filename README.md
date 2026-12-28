@@ -51,6 +51,13 @@ Then press:
 
 Web is not supported yet (PAM-003).
 
+### Type check
+
+Run the TypeScript compiler over the whole project (`tsc --noEmit`, strict mode). It must finish with no errors:
+```bash
+npm run typecheck
+```
+
 ### Unit tests
 
 The helpers have unit tests that run with Node's built-in test runner (no extra dependencies):

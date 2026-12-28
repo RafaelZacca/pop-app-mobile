@@ -1,3 +1,3 @@
-export default class AuthenticationModel {
+export default interface AuthenticationModel {
     token: string;
 }

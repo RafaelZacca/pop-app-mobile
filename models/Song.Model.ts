@@ -1,6 +1,6 @@
 import ImageModel from "./Image.Model";
 
-export default class SongModel {
+export default interface SongModel {
     id: number;
     name: string;
     artistName: string;
