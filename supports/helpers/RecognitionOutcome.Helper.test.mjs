@@ -1302,7 +1302,7 @@ test('the Loading modal runs runListen in a listen session with the real effects
     // One chain for the module, so a reopened modal waits for the previous modal's session.
     assert.match(source, /^const listenSessions = createListenSessionChain\(\);/m);
     assert.match(source, /listenSessions\.next\(\(signal\) => runListen\(effects, signal, memory\), sessionRef\.current\)/);
-    // The upload Reintentar resends belongs to the effect run, so closing the modal drops it.
+    // The upload Reintentar resends belongs to the effect run; the cleanup drops it on close (asserted below).
     assert.match(source, /const memory: ListenMemory = \{ kept: null \};/);
     // Each effect run keeps its session for Reintentar and starts listening with it.
     assert.match(source, /sessionRef\.current = session;\s*session\.listen\(\);/);

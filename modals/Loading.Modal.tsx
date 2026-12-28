@@ -95,7 +95,7 @@ const LoadingModal: React.FC = () => {
     // Each run of this effect gets its own session and abort signal: Fast Refresh re-runs
     // effects but keeps refs. The new session waits up to 5 s for the previous modal's
     // session (or this mount's, after Fast Refresh) to release the microphone before it
-    // records. The upload Reintentar resends lives with the session, so closing drops it.
+    // records. The upload Reintentar resends belongs to this effect run; the cleanup drops it on close.
     const memory: ListenMemory = { kept: null };
     const session = listenSessions.next((signal) => runListen(effects, signal, memory), sessionRef.current);
     sessionRef.current = session;
