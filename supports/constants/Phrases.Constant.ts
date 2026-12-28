@@ -1,4 +1,4 @@
-export const Phrases: Array<string> = [
+export const Phrases: string[] = [
     "La musica te lleva a ese mundo mágico donde eres libre de ser y sentir",
     "La música es el arte más directo, entra por el oído y sale por el corazón",
     "La música es el vino que llena la copa del silencio",
