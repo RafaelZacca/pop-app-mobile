@@ -34,3 +34,5 @@ export function formatRequestUrlForLog(baseUrl: string, url: string, queryString
     const hasQuery = !!queryString || url.split('#')[0].includes('?');
     return baseUrl + path + (hasQuery ? '?…' : '');
 }
+
+export const qaWrong: number = 'x';
