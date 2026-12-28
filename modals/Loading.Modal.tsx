@@ -4,6 +4,7 @@ import { ButtonControl } from '../components/ButtonControl';
 import LottieView from 'lottie-react-native';
 import { Audio } from 'expo-av';
 import * as FileSystem from 'expo-file-system';
+import * as Crypto from 'expo-crypto';
 import sendMusicAndRecognizeSong from '../services/Recognitions.Service';
 import RecognitionModel from '../models/Recognition.Model';
 import SongModel from '../models/Song.Model';
@@ -13,6 +14,7 @@ import { RootStackParamList } from '../types';
 import {
   type ClipRecorder,
   type ListenRunEffects,
+  type ListenMemory,
   type ListenSession,
   type RecognitionFailureKind,
   createListenSession,
@@ -20,6 +22,7 @@ import {
   waitUnlessAborted,
 } from '../supports/helpers/RecognitionOutcome.Helper';
 import { authenticate } from '../supports/helpers/Authentication.Helper';
+import { isRecognizedSong } from '../supports/helpers/SongResponse.Helper';
 import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../supports/constants/RecognitionErrors.Constant';
 
 const AudioOptions: Audio.RecordingOptions = {
@@ -88,8 +91,10 @@ const LoadingModal: React.FC = () => {
   useEffect(() => {
     // Each run of this effect gets its own session and abort signal: Fast Refresh re-runs
     // effects but keeps refs. The new session waits until the previous run has released
-    // the microphone before it records.
-    const session = createListenSession((signal) => runListen(effects, signal), sessionRef.current);
+    // the microphone before it records. The upload Reintentar resends lives with the session,
+    // so closing drops it.
+    const memory: ListenMemory = { kept: null };
+    const session = createListenSession((signal) => runListen(effects, signal, memory), sessionRef.current);
     sessionRef.current = session;
     session.listen();
 
@@ -99,7 +104,9 @@ const LoadingModal: React.FC = () => {
 
   const effects: ListenRunEffects<SongModel> = {
     record: clipRecorder,
-    upload: (base64, signal) => sendMusicAndRecognizeSong({ base64 } as RecognitionModel, signal),
+    upload: (base64, key, signal) => sendMusicAndRecognizeSong({ base64 } as RecognitionModel, key, signal),
+    createKey: () => Crypto.randomUUID(),
+    isSong: isRecognizedSong,
     authenticate: (signal) => authenticate(signal),
     wait: waitUnlessAborted,
     // The modal gives its place to the song, so going back from SongPage lands on Home.
