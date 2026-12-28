@@ -5,6 +5,11 @@ export type RecognitionErrorCopy = {
     message: string;
 };
 
+const SERVICE_TIMEOUT_COPY: RecognitionErrorCopy = {
+    title: 'El servicio de reconocimiento tardó demasiado',
+    message: 'Inténtalo de nuevo en unos minutos.',
+};
+
 // What the Loading modal shows when a listen run ends without a song.
 export const RecognitionErrors: Record<RecognitionFailureKind, RecognitionErrorCopy> = {
     noMatch: {
@@ -19,10 +24,9 @@ export const RecognitionErrors: Record<RecognitionFailureKind, RecognitionErrorC
         title: 'El servicio de reconocimiento no está disponible',
         message: 'Inténtalo de nuevo en unos minutos.',
     },
-    serviceTimeout: {
-        title: 'El servicio de reconocimiento tardó demasiado',
-        message: 'Inténtalo de nuevo en unos minutos.',
-    },
+    serviceTimeout: SERVICE_TIMEOUT_COPY,
+    // The app gave up waiting: same copy as the service's own timeout.
+    uploadTimeout: SERVICE_TIMEOUT_COPY,
     unauthorized: {
         title: 'No pudimos iniciar tu sesión',
         message: 'Revisa tu conexión e inténtalo de nuevo.',

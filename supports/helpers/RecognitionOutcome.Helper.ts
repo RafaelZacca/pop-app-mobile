@@ -9,6 +9,8 @@ export const MAX_LISTEN_ATTEMPTS = 3;
 export const RETRY_PAUSE_MS = 2000;
 // Length of each recording sent for recognition.
 export const RECORDING_DURATION_MS = 20000;
+// Longest wait for a recognition answer, upload and body included.
+export const UPLOAD_TIMEOUT_MS = 30000;
 
 export type RecognitionFailureKind =
     | 'noMatch'
@@ -16,13 +18,15 @@ export type RecognitionFailureKind =
     | 'unauthorized'
     | 'serviceUnavailable'
     | 'serviceTimeout'
+    | 'uploadTimeout'
     | 'network'
     | 'microphone'
     | 'other';
 
 export type RecognitionFailure = {
     kind: RecognitionFailureKind;
-    // Short, log-safe description: "HTTP <status>", "network error" or "unexpected error (<name>)".
+    // Short, log-safe description: "HTTP <status>", "no response within <n> s", "network error"
+    // or "unexpected error (<name>)".
     description: string;
 };
 
@@ -38,14 +42,18 @@ const KIND_BY_STATUS: Record<number, RecognitionFailureKind> = {
 
 /**
  * Classifies what a failed recognition request threw: an HTTP error response (anything
- * with a numeric status), a network failure (fetch rejects with a TypeError) or anything
- * else. Only the status and the error's name are read, never a body or a message, so the
- * description can't carry a token, audio data or a file path.
+ * with a numeric status), no answer in time (a TimeoutError from withUploadTimeout), a
+ * network failure (fetch rejects with a TypeError) or anything else. Only the status and
+ * the error's name are read, never a body or a message, so the description can't carry a
+ * token, audio data or a file path.
  */
 export function classifyRecognitionError(error: unknown): RecognitionFailure {
     const status = (error as { status?: unknown } | null | undefined)?.status;
     if (typeof status === 'number') {
         return { kind: KIND_BY_STATUS[status] ?? 'other', description: 'HTTP ' + status };
+    }
+    if (describeErrorName(error) === 'TimeoutError') {
+        return { kind: 'uploadTimeout', description: 'no response within ' + UPLOAD_TIMEOUT_MS / 1000 + ' s' };
     }
     if (error instanceof TypeError) {
         return { kind: 'network', description: 'network error' };
@@ -120,9 +128,66 @@ export function waitUnlessAborted(ms: number, signal: AbortSignal): Promise<void
     });
 }
 
+/**
+ * Runs task with its own signal and gives it ms milliseconds to settle. When the time is
+ * up, the task's signal is aborted and the promise rejects with a TimeoutError. When the
+ * run's signal is aborted (or already is), it rejects at once with an AbortError, aborting
+ * the task's signal too. It settles exactly once: whatever the task does afterwards is
+ * ignored, so the run never depends on the request honouring its abort.
+ */
+export function withUploadTimeout<T>(
+    task: (signal: AbortSignal) => Promise<T>,
+    signal: AbortSignal,
+    ms: number = UPLOAD_TIMEOUT_MS,
+): Promise<T> {
+    return new Promise((resolve, reject) => {
+        if (signal.aborted) {
+            reject(createAbortError());
+            return;
+        }
+        const controller = new AbortController();
+        let settled = false;
+        // Settles once and releases the timer and the run's listener.
+        const settle = (finish: () => void) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            signal.removeEventListener('abort', onAbort);
+            finish();
+        };
+        const onAbort = () => settle(() => {
+            controller.abort();
+            reject(createAbortError());
+        });
+        const timer = setTimeout(() => settle(() => {
+            controller.abort();
+            reject(createTimeoutError());
+        }), ms);
+        signal.addEventListener('abort', onAbort, { once: true });
+
+        let running: Promise<T>;
+        try {
+            running = task(controller.signal);
+        }
+        catch (error) {
+            running = Promise.reject(error);
+        }
+        running.then(
+            (value) => settle(() => resolve(value)),
+            (error) => settle(() => reject(error)),
+        );
+    });
+}
+
 function createAbortError(): Error {
     const error = new Error('Aborted');
     error.name = 'AbortError';
+    return error;
+}
+
+function createTimeoutError(): Error {
+    const error = new Error('Timed out');
+    error.name = 'TimeoutError';
     return error;
 }
 
@@ -358,7 +423,10 @@ async function sendRecording<Song>(
     signal: AbortSignal,
 ): Promise<SendResult<Song>> {
     try {
-        const song = await effects.upload(upload.base64, upload.key, signal);
+        const song = await withUploadTimeout(
+            (uploadSignal) => effects.upload(upload.base64, upload.key, uploadSignal),
+            signal,
+        );
         return { song };
     }
     catch (error) {

@@ -7,6 +7,7 @@ import {
     MAX_LISTEN_ATTEMPTS,
     RETRY_PAUSE_MS,
     RECORDING_DURATION_MS,
+    UPLOAD_TIMEOUT_MS,
     classifyRecognitionError,
     nextStep,
     formatAttemptFailedLine,
@@ -14,17 +15,19 @@ import {
     formatRecordingStoppedLine,
     describeErrorName,
     waitUnlessAborted,
+    withUploadTimeout,
     runListen,
     createListenSession,
 } from './RecognitionOutcome.Helper.ts';
 import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../constants/RecognitionErrors.Constant.ts';
 
-const ALL_KINDS = ['noMatch', 'unusableAudio', 'unauthorized', 'serviceUnavailable', 'serviceTimeout', 'network', 'microphone', 'other'];
+const ALL_KINDS = ['noMatch', 'unusableAudio', 'unauthorized', 'serviceUnavailable', 'serviceTimeout', 'uploadTimeout', 'network', 'microphone', 'other'];
 
-test('the run uses 3 attempts, a 2 s pause and 20 s recordings', () => {
+test('the run uses 3 attempts, a 2 s pause, 20 s recordings and a 30 s answer limit', () => {
     assert.equal(MAX_LISTEN_ATTEMPTS, 3);
     assert.equal(RETRY_PAUSE_MS, 2000);
     assert.equal(RECORDING_DURATION_MS, 20000);
+    assert.equal(UPLOAD_TIMEOUT_MS, 30000);
 });
 
 test('HTTP error responses are classified by status', () => {
@@ -40,6 +43,12 @@ test('other HTTP statuses are classified as other', () => {
     for (const status of [400, 500, 418]) {
         assert.deepEqual(classifyRecognitionError(new Response(null, { status })), { kind: 'other', description: 'HTTP ' + status });
     }
+});
+
+test('classifyRecognitionError: a TimeoutError is an upload timeout', () => {
+    const timeout = Object.assign(new Error('Timed out'), { name: 'TimeoutError' });
+    assert.deepEqual(classifyRecognitionError(timeout), { kind: 'uploadTimeout', description: 'no response within 30 s' });
+    assert.deepEqual(classifyRecognitionError({ name: 'TimeoutError' }), { kind: 'uploadTimeout', description: 'no response within 30 s' });
 });
 
 test('a fetch TypeError is a network error', () => {
@@ -103,14 +112,17 @@ test('service, request, network and microphone failures stop at once', () => {
 
 // Fake side effects for runListen. Every call is recorded in `calls`, in order. `uploads`
 // scripts what each upload does: a status (rejects with a Response, like apiPost), 'song'
-// (resolves), or an Error to reject with. `abortAt` aborts the run while that effect is
-// in progress (for example 'upload:2' aborts during the second upload). An aborted upload
-// rejects with an AbortError, like fetch, unless `answerAfterAbort` (a response that was
-// already on its way). Each upload's idempotency key is recorded in `keys`, in order.
+// (resolves), 'hang' (never answers; rejects with an AbortError once its signal is
+// aborted, like fetch), or an Error to reject with. `abortAt` aborts the run while that
+// effect is in progress (for example 'upload:2' aborts during the second upload). An
+// aborted upload rejects with an AbortError, like fetch, unless `answerAfterAbort` (a
+// response that was already on its way). Each upload's idempotency key is recorded in
+// `keys`, in order.
 function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null, authenticateError = null, answerAfterAbort = false } = {}) {
     const controller = new AbortController();
     const calls = [];
     const keys = [];
+    const uploadSignals = [];
     let keyCount = 0;
     const recordings = [];
     const failures = [];
@@ -146,7 +158,13 @@ function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null,
             step('upload');
             calls[calls.length - 1] = 'upload ' + base64;
             keys.push(key);
+            uploadSignals.push(signal);
             const outcome = uploads.shift();
+            if (outcome === 'hang') {
+                return new Promise((resolve, reject) => {
+                    signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+                });
+            }
             if (signal.aborted && !answerAfterAbort) {
                 throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
             }
@@ -172,7 +190,8 @@ function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null,
     };
     return {
         run: () => runListen(effects, controller.signal),
-        calls, keys, recordings, failures, lines,
+        abort: () => controller.abort(),
+        calls, keys, uploadSignals, recordings, failures, lines,
         // Each recording that was made was stopped and unloaded exactly once.
         assertEachRecordingReleasedOnce() {
             for (const recording of recordings) {
@@ -363,6 +382,67 @@ test('runListen: an upload that answers after the abort is ignored', async () =>
         assert.deepEqual(run.failures, [null], String(outcome));
         assert.deepEqual(run.lines, { retry: [], stop: [] }, String(outcome));
     }
+});
+
+test('runListen: an upload with no answer stops after 30 s with the timeout failure', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const run = fakeRun({ uploads: ['hang', 'song'] });
+        const running = run.run();
+        await settle();
+        mock.timers.tick(UPLOAD_TIMEOUT_MS - 1);
+        await settle();
+        assert.deepEqual(run.failures, [null]);
+        assert.deepEqual(run.lines.stop, []);
+
+        mock.timers.tick(1);
+        await running;
+        assert.deepEqual(run.calls, RECORD(1));
+        assert.deepEqual(run.failures, [null, 'uploadTimeout']);
+        assert.deepEqual(run.lines, { retry: [], stop: ['[Recognition] stopped after attempt 1: no response within 30 s'] });
+        assert.equal(run.uploadSignals[0].aborted, true);
+
+        // Nothing more is sent by itself.
+        mock.timers.tick(2 * UPLOAD_TIMEOUT_MS);
+        await settle();
+        assert.deepEqual(run.calls, RECORD(1));
+        assert.equal(run.lines.stop.length, 1);
+    }
+    finally {
+        mock.timers.reset();
+    }
+});
+
+test('runListen: aborting keeps nothing and logs nothing', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const run = fakeRun({ uploads: ['hang'] });
+        const running = run.run();
+        await settle();
+        mock.timers.tick(5000);
+        run.abort();
+        await running;
+        mock.timers.tick(UPLOAD_TIMEOUT_MS);
+        await settle();
+        assert.deepEqual(run.calls, RECORD(1));
+        assert.deepEqual(run.failures, [null]);
+        assert.deepEqual(run.lines, { retry: [], stop: [] });
+    }
+    finally {
+        mock.timers.reset();
+    }
+});
+
+test('runListen: the upload gets a signal that aborts when the run is aborted', async () => {
+    const run = fakeRun({ uploads: ['hang'] });
+    const running = run.run();
+    await settle();
+    assert.equal(run.uploadSignals.length, 1);
+    assert.equal(run.uploadSignals[0].aborted, false);
+    run.abort();
+    assert.equal(run.uploadSignals[0].aborted, true);
+    await running;
+    assert.deepEqual(run.lines, { retry: [], stop: [] });
 });
 
 // A promise with its resolve and reject exposed, to hold a fake step until the test lets it go.
@@ -673,12 +753,106 @@ test('waitUnlessAborted rejects at once when the signal is already aborted', asy
     await assert.rejects(waitUnlessAborted(RETRY_PAUSE_MS, controller.signal), { name: 'AbortError' });
 });
 
+test('withUploadTimeout: a result before the limit is returned and the timer is cleared', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const cleared = mock.method(globalThis, 'clearTimeout');
+    const controller = new AbortController();
+    const removed = mock.method(controller.signal, 'removeEventListener');
+    try {
+        const answer = deferred();
+        let taskSignal;
+        const upload = withUploadTimeout((signal) => {
+            taskSignal = signal;
+            return answer.promise;
+        }, controller.signal);
+        mock.timers.tick(UPLOAD_TIMEOUT_MS - 1);
+        answer.resolve('song');
+        assert.equal(await upload, 'song');
+        assert.equal(cleared.mock.callCount(), 1);
+        assert.equal(removed.mock.callCount(), 1);
+        mock.timers.tick(60000);
+        await settle();
+        assert.equal(taskSignal.aborted, false);
+    }
+    finally {
+        cleared.mock.restore();
+        removed.mock.restore();
+        mock.timers.reset();
+    }
+});
+
+test('withUploadTimeout: a failure before the limit is passed on as it is', async () => {
+    const failure = new Response(null, { status: 404 });
+    await assert.rejects(withUploadTimeout(async () => { throw failure; }, new AbortController().signal), (error) => error === failure);
+    await assert.rejects(withUploadTimeout(() => { throw failure; }, new AbortController().signal), (error) => error === failure);
+});
+
+test('withUploadTimeout: no answer in 30 s rejects with a TimeoutError and aborts the request', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const answer = deferred();
+        let taskSignal;
+        let outcome = 'pending';
+        const upload = withUploadTimeout((signal) => {
+            taskSignal = signal;
+            return answer.promise;
+        }, new AbortController().signal);
+        upload.then(() => { outcome = 'resolved'; }, (error) => { outcome = error.name; });
+        mock.timers.tick(UPLOAD_TIMEOUT_MS - 1);
+        await settle();
+        assert.equal(outcome, 'pending');
+        assert.equal(taskSignal.aborted, false);
+
+        mock.timers.tick(1);
+        await assert.rejects(upload, { name: 'TimeoutError' });
+        assert.equal(taskSignal.aborted, true);
+
+        // A result that arrives later is ignored.
+        answer.resolve('late song');
+        await settle();
+        assert.equal(outcome, 'TimeoutError');
+    }
+    finally {
+        mock.timers.reset();
+    }
+});
+
+test('withUploadTimeout: aborting the run rejects at once with an AbortError, and no timeout follows', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const controller = new AbortController();
+        let taskSignal;
+        const errors = [];
+        const upload = withUploadTimeout((signal) => {
+            taskSignal = signal;
+            return new Promise(() => {});
+        }, controller.signal);
+        upload.catch((error) => errors.push(error.name));
+        mock.timers.tick(5000);
+        controller.abort();
+        await assert.rejects(upload, { name: 'AbortError' });
+        assert.equal(taskSignal.aborted, true);
+        mock.timers.tick(UPLOAD_TIMEOUT_MS);
+        await settle();
+        assert.deepEqual(errors, ['AbortError']);
+
+        // An already aborted run doesn't start the task.
+        let started = false;
+        await assert.rejects(withUploadTimeout(async () => { started = true; }, controller.signal), { name: 'AbortError' });
+        assert.equal(started, false);
+    }
+    finally {
+        mock.timers.reset();
+    }
+});
+
 test('every failure kind has Spanish copy, exactly as approved', () => {
     const expected = {
         noMatch: ['No pudimos reconocer la canción', 'Acerca el teléfono a la música e inténtalo de nuevo.'],
         unusableAudio: ['No pudimos procesar la grabación', 'Intenta con una grabación más clara, cerca de la música.'],
         serviceUnavailable: ['El servicio de reconocimiento no está disponible', 'Inténtalo de nuevo en unos minutos.'],
         serviceTimeout: ['El servicio de reconocimiento tardó demasiado', 'Inténtalo de nuevo en unos minutos.'],
+        uploadTimeout: ['El servicio de reconocimiento tardó demasiado', 'Inténtalo de nuevo en unos minutos.'],
         unauthorized: ['No pudimos iniciar tu sesión', 'Revisa tu conexión e inténtalo de nuevo.'],
         network: ['No pudimos conectar con el servidor', 'Revisa tu conexión e inténtalo de nuevo.'],
         other: ['Algo salió mal', 'Inténtalo de nuevo más tarde.'],
