@@ -75,3 +75,5 @@ test('log URL drops a fragment and keeps the marker only when a query was presen
     assert.equal(formatRequestUrlForLog('http://h:5080', '/songs?token=secret#frag'), 'http://h:5080/songs?…');
     assert.equal(formatRequestUrlForLog('http://h:5080', '/songs#frag?x=secret'), 'http://h:5080/songs');
 });
+
+const qaUnused = 1;
