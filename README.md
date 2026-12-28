@@ -1,5 +1,7 @@
 # 🎧 PopApp Mobile
 
+[![CI](https://github.com/RafaelZacca/pop-app-mobile/actions/workflows/ci.yml/badge.svg?branch=development)](https://github.com/RafaelZacca/pop-app-mobile/actions/workflows/ci.yml?query=branch%3Adevelopment)
+
 PopApp is a PoC mobile application built with React Native and Expo that listens to short audio clips, identifies the song being played, and recommends similar tracks. It features animated interactions, custom modals, and smooth transitions to offer a fun and interactive experience. This is a PoC, which means this has been developed under the purpose of trying and learning the technology, and there is no intention of putting this App on production.
 
 The App follows this design (also built by me) that was used to guide the development process of a Front-End solution: [PopApp Design](https://xd.adobe.com/view/14ac3ce9-4420-449c-616f-d6b92c7b98ab-629d/)
@@ -51,6 +53,13 @@ Then press:
 
 Web is not supported yet (PAM-003).
 
+### Lint
+
+ESLint 8 with Expo's config (`eslint-config-expo`), over the app code and the unit tests. It only checks, never rewrites files, and fails on any error or warning:
+```bash
+npm run lint
+```
+
 ### Type check
 
 Run the TypeScript compiler over the whole project (`tsc --noEmit`, strict mode). It must finish with no errors:
@@ -62,8 +71,16 @@ npm run typecheck
 
 The helpers have unit tests that run with Node's built-in test runner (no extra dependencies):
 ```bash
-node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test supports/helpers/*.test.mjs
+npm test
 ```
+
+---
+
+## ✅ Continuous Integration
+
+Every pull request into `development` and every push to `development` runs the [CI workflow](.github/workflows/ci.yml) with Node from `.nvmrc`: `npm ci`, `npm run lint` (no warnings allowed), `npm run typecheck`, and the unit tests with Node's built-in coverage. The badge above shows the result on `development`.
+
+On a pull request, the workflow also checks out the base branch, measures its coverage in the same run with the same command, and fails if line, branch or function coverage drops by more than 0.1 percentage points ([`.github/scripts/coverage-compare.js`](.github/scripts/coverage-compare.js)). On `development` it only prints the numbers. Test files are not counted, and Node reports coverage only for files the tests load, so a new file that no test imports does not lower the numbers: give it a test that imports it.
 
 ---
 
@@ -183,6 +200,8 @@ npx expo start --no-dev --minify
 ├── tsconfig.json         # TypeScript config
 ├── .env.local            # (git-ignored) optional EXPO_PUBLIC_API_URL override
 ├── .nvmrc                # Node version for nvm
+├── .github               # CI workflow and coverage comparison script
+├── .eslintrc.js          # ESLint config (Expo)
 ├── types                 # For navigation
 └── README.md             # You’re here
 ```
