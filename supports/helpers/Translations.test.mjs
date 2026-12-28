@@ -2,20 +2,19 @@
 // node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test supports/helpers/Translations.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { RecognitionErrors } from '../constants/RecognitionErrors.Constant.ts';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const es = JSON.parse(read('../../resources/translations/es.json'));
 const en = JSON.parse(read('../../resources/translations/en.json'));
 
+// Every screen and component, so a file added later is checked too.
 const SCREENS = [
-    '../../pages/Home.Page.tsx',
-    '../../pages/Song.Page.tsx',
-    '../../modals/Loading.Modal.tsx',
-    '../../modals/Recommendations.Modal.tsx',
-    '../../components/ButtonControl.tsx',
-    '../../components/BouncingUpControl.tsx',
+    ...['pages', 'modals', 'components'].flatMap((folder) =>
+        readdirSync(new URL(`../../${folder}/`, import.meta.url))
+            .filter((file) => file.endsWith('.tsx'))
+            .map((file) => `../../${folder}/${file}`)),
     '../../App.tsx',
 ];
 
@@ -37,6 +36,10 @@ test('the Spanish text is today\'s wording, with the accent fixed in the first p
     assert.equal(es.listening.inProgress, 'Escuchando...');
     assert.equal(es.song.back, 'Atrás');
     assert.equal(es.home.phrases[0], 'La música te lleva a ese mundo mágico donde eres libre de ser y sentir');
+});
+
+test('the checks below read every screen and component', () => {
+    assert.ok(SCREENS.length >= 7, SCREENS.join(', '));
 });
 
 test('every key the screens and the error copy use exists in both files', () => {
