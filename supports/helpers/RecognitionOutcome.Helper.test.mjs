@@ -20,7 +20,10 @@ import {
     runListen,
     createListenSession,
 } from './RecognitionOutcome.Helper.ts';
-import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../constants/RecognitionErrors.Constant.ts';
+import { RecognitionErrors } from '../constants/RecognitionErrors.Constant.ts';
+
+const es = JSON.parse(readFileSync(new URL('../../resources/translations/es.json', import.meta.url), 'utf8'));
+const inSpanish = (key) => key.split('.').reduce((node, part) => node?.[part], es);
 
 const ALL_KINDS = ['noMatch', 'unusableAudio', 'unauthorized', 'serviceUnavailable', 'serviceTimeout', 'uploadTimeout', 'network', 'microphone', 'invalidResponse', 'other'];
 
@@ -986,11 +989,12 @@ test('every failure kind has Spanish copy, exactly as approved', () => {
     };
     assert.deepEqual(Object.keys(RecognitionErrors).sort(), [...ALL_KINDS].sort());
     for (const kind of ALL_KINDS) {
-        const { title, message } = RecognitionErrors[kind];
+        const title = inSpanish(RecognitionErrors[kind].title);
+        const message = inSpanish(RecognitionErrors[kind].message);
         assert.ok(title && message, kind);
         assert.deepEqual([title, message], expected[kind], kind);
     }
-    assert.equal(RETRY_BUTTON_LABEL, 'Reintentar');
+    assert.equal(es.errors.retry, 'Reintentar');
 });
 
 test('the Loading modal runs runListen in a listen session with the real effects and never logs a raw error', () => {

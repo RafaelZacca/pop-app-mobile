@@ -1,0 +1,61 @@
+{
+  "home": {
+    "listen": "Escuchar",
+    "phrases": [
+      "La música te lleva a ese mundo mágico donde eres libre de ser y sentir",
+      "La música es el arte más directo, entra por el oído y sale por el corazón",
+      "La música es el vino que llena la copa del silencio",
+      "Al mal tiempo, buena música",
+      "Sin música la vida sería un error",
+      "La música puede dar nombre a lo innombrable y comunicar lo desconocido",
+      "La música es ese lugar donde todos coincidimos alguna vez",
+      "El que escucha música siente que su soledad, de repente, se puebla"
+    ]
+  },
+  "listening": {
+    "inProgress": "Escuchando..."
+  },
+  "song": {
+    "back": "Atrás",
+    "recommendations": "Recomendaciones"
+  },
+  "recommendations": {
+    "yourSong": "Tu canción",
+    "title": "Recomendaciones"
+  },
+  "errors": {
+    "noMatch": {
+      "title": "No pudimos reconocer la canción",
+      "message": "Acerca el teléfono a la música e inténtalo de nuevo."
+    },
+    "unusableAudio": {
+      "title": "No pudimos procesar la grabación",
+      "message": "Intenta con una grabación más clara, cerca de la música."
+    },
+    "serviceUnavailable": {
+      "title": "El servicio de reconocimiento no está disponible",
+      "message": "Inténtalo de nuevo en unos minutos."
+    },
+    "serviceTimeout": {
+      "title": "El servicio de reconocimiento tardó demasiado",
+      "message": "Inténtalo de nuevo en unos minutos."
+    },
+    "unauthorized": {
+      "title": "No pudimos iniciar tu sesión",
+      "message": "Revisa tu conexión e inténtalo de nuevo."
+    },
+    "network": {
+      "title": "No pudimos conectar con el servidor",
+      "message": "Revisa tu conexión e inténtalo de nuevo."
+    },
+    "somethingWentWrong": {
+      "title": "Algo salió mal",
+      "message": "Inténtalo de nuevo más tarde."
+    },
+    "microphone": {
+      "title": "No podemos usar el micrófono",
+      "message": "Permite el acceso al micrófono en los ajustes e inténtalo de nuevo."
+    },
+    "retry": "Reintentar"
+  }
+}

@@ -6,6 +6,7 @@ import { ButtonControl } from '../components/ButtonControl';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types';
+import { t } from '../supports/helpers/Translation.Helper';
 
 type RecommendationsModalNavigationProp = NativeStackNavigationProp<RootStackParamList, 'RecommendationsModal'>;
 type RecommendationsModalRouteProp = RouteProp<RootStackParamList, 'RecommendationsModal'>;
@@ -21,7 +22,7 @@ const RecommendationsModal: React.FC = () => {
     <View style={styles.modal}>
       <ScrollView style={styles.scrollView}>
         <View style={styles.modalHeader}>
-          <Text style={styles.modalTitle}>Tu canción</Text>
+          <Text style={styles.modalTitle}>{t('recommendations.yourSong')}</Text>
           <ButtonControl onPress={close}>
             <View>
               <Image source={require('./../resources/images/close_button.png')} style={styles.closeButton} />
@@ -45,7 +46,7 @@ const RecommendationsModal: React.FC = () => {
           </View>
         </View>
 
-        <Text style={styles.recommendationsSectionTitle}>Recomendaciones</Text>
+        <Text style={styles.recommendationsSectionTitle}>{t('recommendations.title')}</Text>
 
         {song?.recommendedSongs?.map((item, index) => (
           <View style={styles.recommendedSongContainer} key={index}>

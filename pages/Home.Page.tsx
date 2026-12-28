@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types';
 import { ButtonControl } from '../components/ButtonControl';
-import { Phrases } from '../supports/constants/Phrases.Constant';
+import { musicPhrases, t } from '../supports/helpers/Translation.Helper';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'HomePage'>;
 
@@ -19,7 +19,7 @@ const HomePage: React.FC = () => {
 
     const getRandomPhrase = async () => {
       try {
-        let phrase = Phrases[Math.floor(Math.random() * Phrases.length)];
+        let phrase = musicPhrases[Math.floor(Math.random() * musicPhrases.length)];
         setPhrase(phrase);
       } catch (error) {
         console.error(error);
@@ -61,7 +61,7 @@ const HomePage: React.FC = () => {
             <View style={styles.bottomBody}>
               <ButtonControl onPress={start} iosStyle={styles.letsStartTouchable}>
                 <View style={styles.letsStartButton}>
-                  <Text style={styles.letsStartButtonText}>Escuchar</Text>
+                  <Text style={styles.letsStartButtonText}>{t('home.listen')}</Text>
                 </View>
               </ButtonControl>
             </View>
