@@ -8,6 +8,7 @@ import {
     RETRY_PAUSE_MS,
     RECORDING_DURATION_MS,
     UPLOAD_TIMEOUT_MS,
+    PREVIOUS_SESSION_WAIT_MS,
     classifyRecognitionError,
     nextStep,
     retryResendsRecording,
@@ -24,11 +25,12 @@ import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../constants/RecognitionE
 
 const ALL_KINDS = ['noMatch', 'unusableAudio', 'unauthorized', 'serviceUnavailable', 'serviceTimeout', 'uploadTimeout', 'network', 'microphone', 'invalidResponse', 'other'];
 
-test('the run uses 3 attempts, a 2 s pause, 20 s recordings and a 30 s answer limit', () => {
+test('the run uses 3 attempts, a 2 s pause, 20 s recordings, a 30 s answer limit and waits at most 5 s for the previous session', () => {
     assert.equal(MAX_LISTEN_ATTEMPTS, 3);
     assert.equal(RETRY_PAUSE_MS, 2000);
     assert.equal(RECORDING_DURATION_MS, 20000);
     assert.equal(UPLOAD_TIMEOUT_MS, 30000);
+    assert.equal(PREVIOUS_SESSION_WAIT_MS, 5000);
 });
 
 test('HTTP error responses are classified by status', () => {
@@ -776,6 +778,109 @@ test('createListenSession: idle resolves even if the previous run rejected', asy
     assert.equal(runs[1].signal.aborted, false);
     runs[1].done.resolve();
     await listening;
+});
+
+test('createListenSession: stops waiting for a previous run that never settles after PREVIOUS_SESSION_WAIT_MS and runs', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const { run, runs } = fakeSessionRun();
+        const old = createListenSession(run);
+        old.listen();
+        await settle();
+        old.end();
+
+        const session = createListenSession(run, old);
+        session.listen();
+        mock.timers.tick(PREVIOUS_SESSION_WAIT_MS - 1);
+        await settle();
+        assert.equal(runs.length, 1, 'the new run started before the limit');
+
+        mock.timers.tick(1);
+        await settle();
+        assert.equal(runs.length, 2);
+        assert.equal(runs[1].signal.aborted, false);
+        assert.notEqual(runs[1].signal, runs[0].signal);
+    }
+    finally {
+        mock.timers.reset();
+    }
+});
+
+test('createListenSession: a session ended during the limited wait never runs', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const { run, runs } = fakeSessionRun();
+        const old = createListenSession(run);
+        old.listen();
+        await settle();
+        old.end();
+
+        const session = createListenSession(run, old);
+        const listening = session.listen();
+        mock.timers.tick(PREVIOUS_SESSION_WAIT_MS - 1);
+        await settle();
+        session.end();
+        mock.timers.tick(PREVIOUS_SESSION_WAIT_MS);
+        await listening;
+        await settle();
+        assert.equal(runs.length, 1);
+    }
+    finally {
+        mock.timers.reset();
+    }
+});
+
+test('createListenSession: a previous run that settles before the limit starts the new run with no added delay and clears the timer', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const scheduled = mock.method(globalThis, 'setTimeout');
+    const cleared = mock.method(globalThis, 'clearTimeout');
+    try {
+        const { run, runs } = fakeSessionRun();
+        const old = createListenSession(run);
+        old.listen();
+        await settle();
+        old.end();
+
+        const session = createListenSession(run, old);
+        session.listen();
+        await settle();
+        assert.equal(runs.length, 1);
+        assert.equal(scheduled.mock.callCount(), 1);
+        assert.equal(scheduled.mock.calls[0].arguments[1], PREVIOUS_SESSION_WAIT_MS);
+
+        runs[0].done.resolve();
+        await settle();
+        assert.equal(runs.length, 2, 'the new run waited for a timer after the previous run settled');
+        assert.equal(cleared.mock.callCount(), 1);
+        assert.deepEqual(cleared.mock.calls[0].arguments, [scheduled.mock.calls[0].result]);
+    }
+    finally {
+        scheduled.mock.restore();
+        cleared.mock.restore();
+        mock.timers.reset();
+    }
+});
+
+test('createListenSession: a previous session with no run in progress adds no delay', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const { run, runs } = fakeSessionRun();
+        const old = createListenSession(run);
+        const oldListening = old.listen();
+        await settle();
+        runs[0].done.resolve();
+        await oldListening;
+        old.end();
+
+        const session = createListenSession(run, old);
+        session.listen();
+        await settle();
+        assert.equal(runs.length, 2);
+        assert.equal(runs[1].signal.aborted, false);
+    }
+    finally {
+        mock.timers.reset();
+    }
 });
 
 test('log lines are single lines in the documented format', () => {
