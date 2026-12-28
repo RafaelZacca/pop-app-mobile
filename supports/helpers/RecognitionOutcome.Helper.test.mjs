@@ -654,6 +654,11 @@ test('the Loading modal runs runListen in a listen session with the real effects
     assert.doesNotMatch(source, /console\.error/);
     assert.doesNotMatch(source, /Recognition error/);
     assert.match(source, /createListenSession\(\(signal\) => runListen\(effects, signal\), sessionRef\.current\)/);
+    // Each effect run keeps its session for Reintentar and starts listening with it.
+    assert.match(source, /sessionRef\.current = session;\s*session\.listen\(\);/);
+    assert.match(source, /const retry = \(\) => \{\s*sessionRef\.current\?\.listen\(\);\s*\};/);
+    // The song takes the modal's place, so going back from SongPage lands on Home.
+    assert.match(source, /navigate: \(song\) => navigation\.replace\('SongPage', song\),/);
     assert.match(source, /wait: waitUnlessAborted,/);
     assert.match(source, /authenticate: \(signal\) => authenticate\(signal\),/);
     assert.match(source, /return permission\.granted;/);
