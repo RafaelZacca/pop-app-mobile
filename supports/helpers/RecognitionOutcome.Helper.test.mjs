@@ -360,47 +360,63 @@ function deferred() {
 // Lets every pending promise callback run.
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-test('runListen: an aborted run ends only after its recording is released', async () => {
-    const controller = new AbortController();
-    const unloaded = deferred();
-    let stops = 0;
-    const effects = {
-        record: {
-            requestPermission: async () => true,
-            setAudioMode: async () => {},
-            createRecording: () => ({
-                prepare: async () => {},
-                start: async () => {},
-                stopAndUnload: () => {
-                    stops++;
-                    return unloaded.promise;
-                },
-                readBase64: async () => 'clip',
-            }),
-        },
-        upload: async () => ({ title: 'Song' }),
-        authenticate: async () => {},
-        wait: async (ms, signal) => {
+test('runListen: a recording given up on any path ends the run only after it is released', async () => {
+    // [how the recording is given up, the step it happens in, what that step does]
+    const cases = [
+        ['abort in prepare', 'prepare', 'abort'],
+        ['abort in start', 'start', 'abort'],
+        ['prepare rejects', 'prepare', 'reject'],
+        ['start rejects', 'start', 'reject'],
+        ['abort in wait', 'wait', 'abort'],
+    ];
+    for (const [name, at, action] of cases) {
+        const controller = new AbortController();
+        const unloaded = deferred();
+        let stops = 0;
+        // Aborts the run or throws, when this is the step the case gives the recording up in.
+        const step = (current) => {
+            if (current !== at) return;
+            if (action === 'reject') throw new Error('native details');
             controller.abort();
-            if (signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
-        },
-        navigate: () => assert.fail('navigated after the abort'),
-        setFailure: () => {},
-        log: { retry: () => {}, stop: () => {} },
-    };
+        };
+        const effects = {
+            record: {
+                requestPermission: async () => true,
+                setAudioMode: async () => {},
+                createRecording: () => ({
+                    prepare: async () => step('prepare'),
+                    start: async () => step('start'),
+                    stopAndUnload: () => {
+                        stops++;
+                        return unloaded.promise;
+                    },
+                    readBase64: async () => 'clip',
+                }),
+            },
+            upload: async () => assert.fail(name + ': uploaded a given-up recording'),
+            authenticate: async () => {},
+            wait: async (ms, signal) => {
+                step('wait');
+                if (signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+            },
+            navigate: () => assert.fail(name + ': navigated'),
+            setFailure: () => {},
+            log: { retry: () => {}, stop: () => {} },
+        };
 
-    let ended = false;
-    const run = runListen(effects, controller.signal).then(() => {
-        ended = true;
-    });
-    await settle();
-    assert.equal(stops, 1);
-    assert.equal(ended, false, 'the run ended before the recording was released');
+        let ended = false;
+        const run = runListen(effects, controller.signal).then(() => {
+            ended = true;
+        });
+        await settle();
+        assert.equal(stops, 1, name);
+        assert.equal(ended, false, name + ': the run ended before the recording was released');
 
-    unloaded.resolve();
-    await run;
-    assert.equal(ended, true);
-    assert.equal(stops, 1);
+        unloaded.resolve();
+        await run;
+        assert.equal(ended, true, name);
+        assert.equal(stops, 1, name);
+    }
 });
 
 // A fake listen run for createListenSession: each call is recorded with its signal and
