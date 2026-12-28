@@ -400,6 +400,24 @@ export function createListenSession(
     return { listen, end: () => controller.abort(), idle };
 }
 
+/** Hands each new screen's listen session the session made before it (see createListenSession). */
+export type ListenSessionChain = {
+    // Makes a session that follows the last one made with this chain, or `fallback` when
+    // the chain has made none yet (a screen's own previous session, after Fast Refresh).
+    next: (run: (signal: AbortSignal) => Promise<void>, fallback?: ListenSession | null) => ListenSession;
+};
+
+export function createListenSessionChain(): ListenSessionChain {
+    let last: ListenSession | null = null;
+    return {
+        next: (run, fallback = null) => {
+            const session = createListenSession(run, last ?? fallback);
+            last = session;
+            return session;
+        },
+    };
+}
+
 /**
  * Records one clip. A denied permission or a recording that can't start is a microphone
  * failure; a finished recording that can't be read is any other failure. Returns null

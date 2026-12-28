@@ -17,7 +17,7 @@ import {
   type ListenMemory,
   type ListenSession,
   type RecognitionFailureKind,
-  createListenSession,
+  createListenSessionChain,
   runListen,
   waitUnlessAborted,
 } from '../supports/helpers/RecognitionOutcome.Helper';
@@ -83,6 +83,9 @@ const clipRecorder: ClipRecorder = {
   },
 };
 
+// Links each Loading modal's listen session to the one before it, across close and reopen.
+const listenSessions = createListenSessionChain();
+
 const LoadingModal: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'LoadingModal'>>();
   const sessionRef = useRef<ListenSession | null>(null);
@@ -90,16 +93,20 @@ const LoadingModal: React.FC = () => {
 
   useEffect(() => {
     // Each run of this effect gets its own session and abort signal: Fast Refresh re-runs
-    // effects but keeps refs. The new session waits until the previous run has released
-    // the microphone before it records. The upload Reintentar resends lives with the session,
-    // so closing drops it.
+    // effects but keeps refs. The new session waits up to 5 s for the previous modal's
+    // session (or this mount's, after Fast Refresh) to release the microphone before it
+    // records. The upload Reintentar resends lives with the session, so closing drops it.
     const memory: ListenMemory = { kept: null };
-    const session = createListenSession((signal) => runListen(effects, signal, memory), sessionRef.current);
+    const session = listenSessions.next((signal) => runListen(effects, signal, memory), sessionRef.current);
     sessionRef.current = session;
     session.listen();
 
-    // Ending the session ends its run, which releases the recording in progress.
-    return () => session.end();
+    // Ending the session ends its run, which releases the recording in progress. The chain
+    // keeps the ended session until the next modal opens, so the kept upload is dropped here.
+    return () => {
+      session.end();
+      memory.kept = null;
+    };
   }, []);
 
   const effects: ListenRunEffects<SongModel> = {
