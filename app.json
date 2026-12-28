@@ -13,7 +13,10 @@
       "backgroundColor": "#000000"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "PopApp uses the microphone to recognize the song that is playing."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -23,6 +26,10 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "locales": {
+      "es": "./resources/translations/permissions/es.json",
+      "en": "./resources/translations/permissions/en.json"
     },
     "plugins": [
       "expo-secure-store",
