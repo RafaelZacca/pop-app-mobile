@@ -20,7 +20,7 @@ test('iOS in development defaults to localhost', () => {
 });
 
 test('other platforms in development default to localhost', () => {
-    assert.equal(resolveApiBaseUrl(undefined, 'web', true), 'http://localhost:5080');
+    assert.equal(resolveApiBaseUrl(undefined, 'web', true), 'http://localhost:5081');
 });
 
 test('a configured URL wins on Android and on iOS', () => {
