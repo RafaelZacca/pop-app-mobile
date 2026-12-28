@@ -8,7 +8,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint . --ext .js,.jsx,.ts,.tsx,.mjs --max-warnings=0"
+    "lint": "eslint . --ext .js,.jsx,.ts,.tsx,.mjs --max-warnings=0",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test supports/helpers/*.test.mjs"
   },
   "dependencies": {
     "@react-navigation/native": "^7.0.19",
