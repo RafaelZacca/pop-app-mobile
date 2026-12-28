@@ -143,11 +143,16 @@ export type ClipRecorder = {
     createRecording: () => ClipRecording;
 };
 
+/** A recording as it is sent: its audio and the idempotency key that goes with it. */
+export type KeptUpload = { base64: string; key: string };
+
 /** The side effects of a listen run, so the run itself has none of its own. */
 export type ListenRunEffects<Song> = {
     record: ClipRecorder;
-    // Sends a recording for recognition; rejects with what the request threw.
-    upload: (base64: string, signal: AbortSignal) => Promise<Song>;
+    // Sends a recording with its idempotency key; rejects with what the request threw.
+    upload: (base64: string, key: string, signal: AbortSignal) => Promise<Song>;
+    // A new idempotency key, one per recording.
+    createKey: () => string;
     // Signs in again. Expected not to throw.
     authenticate: (signal: AbortSignal) => Promise<void>;
     // Resolves after ms; rejects as soon as the signal is aborted (see waitUnlessAborted).
@@ -187,7 +192,9 @@ export async function runListen<Song>(effects: ListenRunEffects<Song>, signal: A
                 return;
             }
 
-            let result = await sendRecording(effects.upload, clip.base64, signal);
+            // Each new recording gets its own key; the 401 resend below reuses both.
+            const upload: KeptUpload = { base64: clip.base64, key: effects.createKey() };
+            let result = await sendRecording(effects, upload, signal);
             if (signal.aborted) return;
             if ('failure' in result && nextStep(result.failure.kind, attempt, sessionRenewed) === 'renewSession') {
                 // The session was rejected: sign in again once in this run and resend the same
@@ -196,7 +203,7 @@ export async function runListen<Song>(effects: ListenRunEffects<Song>, signal: A
                 await effects.authenticate(signal);
                 if (signal.aborted) return;
                 sessionRenewed = true;
-                result = await sendRecording(effects.upload, clip.base64, signal);
+                result = await sendRecording(effects, upload, signal);
                 if (signal.aborted) return;
             }
             if ('song' in result) {
@@ -346,12 +353,12 @@ async function recordClip(
 }
 
 async function sendRecording<Song>(
-    upload: ListenRunEffects<Song>['upload'],
-    base64: string,
+    effects: ListenRunEffects<Song>,
+    upload: KeptUpload,
     signal: AbortSignal,
 ): Promise<SendResult<Song>> {
     try {
-        const song = await upload(base64, signal);
+        const song = await effects.upload(upload.base64, upload.key, signal);
         return { song };
     }
     catch (error) {

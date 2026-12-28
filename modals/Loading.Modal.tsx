@@ -4,6 +4,7 @@ import { ButtonControl } from '../components/ButtonControl';
 import LottieView from 'lottie-react-native';
 import { Audio } from 'expo-av';
 import * as FileSystem from 'expo-file-system';
+import * as Crypto from 'expo-crypto';
 import sendMusicAndRecognizeSong from '../services/Recognitions.Service';
 import RecognitionModel from '../models/Recognition.Model';
 import SongModel from '../models/Song.Model';
@@ -99,7 +100,8 @@ const LoadingModal: React.FC = () => {
 
   const effects: ListenRunEffects<SongModel> = {
     record: clipRecorder,
-    upload: (base64, signal) => sendMusicAndRecognizeSong({ base64 } as RecognitionModel, signal),
+    upload: (base64, key, signal) => sendMusicAndRecognizeSong({ base64 } as RecognitionModel, key, signal),
+    createKey: () => Crypto.randomUUID(),
     authenticate: (signal) => authenticate(signal),
     wait: waitUnlessAborted,
     // The modal gives its place to the song, so going back from SongPage lands on Home.

@@ -15,8 +15,8 @@ export function apiGet<T>(url: string, abortSignal: AbortSignal, queryString?: s
     return processRequest(url, ApiMethodsEnum.Get, abortSignal, null, queryString, showDefaultMsg);
 }
 
-export function apiPost<T>(url: string, request: T | any, abortSignal: AbortSignal, showDefaultMsg?: boolean): Promise<T> {
-    return processRequest(url, ApiMethodsEnum.Post, abortSignal, JSON.stringify(request), null, showDefaultMsg);
+export function apiPost<T>(url: string, request: T | any, abortSignal: AbortSignal, showDefaultMsg?: boolean, headers?: Record<string, string>): Promise<T> {
+    return processRequest(url, ApiMethodsEnum.Post, abortSignal, JSON.stringify(request), null, showDefaultMsg, headers);
 }
 
 export function apiPut<T>(url: string, id: number, request: T, abortSignal: AbortSignal, showDefaultMsg?: boolean): Promise<T> {
@@ -54,14 +54,14 @@ export async function logApiDiagnostics(): Promise<void> {
     }
 }
 
-async function processRequest(url: string, method: ApiMethodsEnum, abortSignal: AbortSignal, jsonRequest?: string | null, queryString?: string | null, showDefaultMsg?: boolean | null) {
+async function processRequest(url: string, method: ApiMethodsEnum, abortSignal: AbortSignal, jsonRequest?: string | null, queryString?: string | null, showDefaultMsg?: boolean | null, extraHeaders?: Record<string, string> | null) {
     const baseUrl = getApiBaseUrl();
     if (baseUrl === null) {
         throw new Error(API_URL_MISSING_MESSAGE);
     }
 
     const token = await SecureStore.getItemAsync('token');
-    let requestHeaders: HeadersInit;
+    let requestHeaders: Record<string, string>;
 
     if (token) {
         requestHeaders = {
@@ -73,6 +73,9 @@ async function processRequest(url: string, method: ApiMethodsEnum, abortSignal: 
         requestHeaders = {
             'Content-Type': 'application/json'
         }
+    }
+    if (extraHeaders) {
+        Object.assign(requestHeaders, extraHeaders);
     }
 
     //Filling request options

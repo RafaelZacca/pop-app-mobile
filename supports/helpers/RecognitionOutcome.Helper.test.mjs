@@ -106,10 +106,12 @@ test('service, request, network and microphone failures stop at once', () => {
 // (resolves), or an Error to reject with. `abortAt` aborts the run while that effect is
 // in progress (for example 'upload:2' aborts during the second upload). An aborted upload
 // rejects with an AbortError, like fetch, unless `answerAfterAbort` (a response that was
-// already on its way).
+// already on its way). Each upload's idempotency key is recorded in `keys`, in order.
 function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null, authenticateError = null, answerAfterAbort = false } = {}) {
     const controller = new AbortController();
     const calls = [];
+    const keys = [];
+    let keyCount = 0;
     const recordings = [];
     const failures = [];
     const lines = { retry: [], stop: [] };
@@ -140,9 +142,10 @@ function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null,
                 };
             },
         },
-        upload: async (base64, signal) => {
+        upload: async (base64, key, signal) => {
             step('upload');
             calls[calls.length - 1] = 'upload ' + base64;
+            keys.push(key);
             const outcome = uploads.shift();
             if (signal.aborted && !answerAfterAbort) {
                 throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
@@ -151,6 +154,7 @@ function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null,
             if (typeof outcome === 'number') throw new Response(null, { status: outcome });
             throw outcome ?? new Error('no scripted upload left');
         },
+        createKey: () => 'key-' + (++keyCount),
         authenticate: async () => {
             step('authenticate');
             if (authenticateError) throw authenticateError;
@@ -168,7 +172,7 @@ function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null,
     };
     return {
         run: () => runListen(effects, controller.signal),
-        calls, recordings, failures, lines,
+        calls, keys, recordings, failures, lines,
         // Each recording that was made was stopped and unloaded exactly once.
         assertEachRecordingReleasedOnce() {
             for (const recording of recordings) {
@@ -245,6 +249,21 @@ test('runListen: a rejected session signs in again once and resends the same rec
     assert.equal(run.recordings.length, 1);
     assert.deepEqual(run.lines.retry, ['[Recognition] attempt 1/3 failed: HTTP 401, signing in again and resending the recording']);
     run.assertEachRecordingReleasedOnce();
+});
+
+test('runListen: each recording gets its own key', async () => {
+    const run = fakeRun({ uploads: [404, 422, 'song'] });
+    await run.run();
+    assert.deepEqual(run.calls.filter((call) => call.startsWith('upload')), ['upload clip-1', 'upload clip-2', 'upload clip-3']);
+    assert.deepEqual(run.keys, ['key-1', 'key-2', 'key-3']);
+    assert.equal(new Set(run.keys).size, 3);
+});
+
+test('runListen: a resend after a 401 keeps the body and key', async () => {
+    const run = fakeRun({ uploads: [401, 'song'] });
+    await run.run();
+    assert.deepEqual(run.calls.filter((call) => call.startsWith('upload')), ['upload clip-1', 'upload clip-1']);
+    assert.deepEqual(run.keys, ['key-1', 'key-1']);
 });
 
 test('runListen: a session renewal does not use up an attempt', async () => {
@@ -685,6 +704,9 @@ test('the Loading modal runs runListen in a listen session with the real effects
     // The song takes the modal's place, so going back from SongPage lands on Home.
     assert.match(source, /navigate: \(song\) => navigation\.replace\('SongPage', song\),/);
     assert.match(source, /wait: waitUnlessAborted,/);
+    // Each recording is sent with its own key from the native random source.
+    assert.match(source, /upload: \(base64, key, signal\) => sendMusicAndRecognizeSong\(/);
+    assert.match(source, /createKey: \(\) => Crypto\.randomUUID\(\),/);
     assert.match(source, /authenticate: \(signal\) => authenticate\(signal\),/);
     assert.match(source, /return permission\.granted;/);
     assert.match(source, /retry: \(line\) => \{\s*if \(__DEV__\) console\.log\(line\);\s*\}/);
