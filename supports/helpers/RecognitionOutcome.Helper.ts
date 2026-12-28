@@ -1,7 +1,7 @@
 // The Loading modal's listen run: what it does after a failed recognition attempt, its log
-// lines, and the run itself with its side effects passed in. Keep this module free of
-// imports: it is unit-tested directly with Node's type stripping (see
-// RecognitionOutcome.Helper.test.mjs).
+// lines, the run itself with its side effects passed in, and the session that owns its
+// abort signal. Keep this module free of imports: it is unit-tested directly with Node's
+// type stripping (see RecognitionOutcome.Helper.test.mjs).
 
 // Attempts in one listen run for a recording the service couldn't recognise (404 or 422).
 export const MAX_LISTEN_ATTEMPTS = 3;
@@ -223,12 +223,63 @@ export async function runListen<Song>(effects: ListenRunEffects<Song>, signal: A
     }
 }
 
+/** One screen's listen runs, sharing one abort signal (see createListenSession). */
+export type ListenSession = {
+    // Starts a run, unless one is in progress (returns that run) or the session has ended.
+    listen: () => Promise<void>;
+    // Aborts the session's signal: the run in progress ends and no new run starts.
+    end: () => void;
+    // Resolves once no run of this session is in progress. Never rejects.
+    idle: () => Promise<void>;
+};
+
+/**
+ * A listen session: it owns one abort signal and runs one listen run at a time with it.
+ * When it takes over from a previous session (for example after Fast Refresh re-runs the
+ * screen's effect), its first run waits until the previous session's run has settled, so
+ * the microphone is free again, and is skipped if this session ended in the meantime.
+ */
+export function createListenSession(
+    run: (signal: AbortSignal) => Promise<void>,
+    previous: ListenSession | null = null,
+): ListenSession {
+    const controller = new AbortController();
+    let waitFor = previous;
+    let current: Promise<void> | null = null;
+
+    const start = async () => {
+        if (waitFor !== null) {
+            const settling = waitFor.idle();
+            waitFor = null;
+            await settling;
+            if (controller.signal.aborted) return;
+        }
+        await run(controller.signal);
+    };
+
+    const listen = () => {
+        if (current !== null) return current;
+        if (controller.signal.aborted) return Promise.resolve();
+        const running = start();
+        current = running;
+        const clear = () => {
+            if (current === running) current = null;
+        };
+        running.then(clear, clear);
+        return running;
+    };
+
+    const idle = () => (current === null ? Promise.resolve() : current.then(() => {}, () => {}));
+
+    return { listen, end: () => controller.abort(), idle };
+}
+
 /**
  * Records one clip. A denied permission or a recording that can't start is a microphone
  * failure; a finished recording that can't be read is any other failure. Returns null
  * when the signal was aborted. This function is the only owner of the recording it makes
- * and releases it exactly once on every path out (expo-av allows only one prepared
- * recording at a time).
+ * and releases it exactly once on every path out, before returning (expo-av allows only
+ * one prepared recording at a time).
  */
 async function recordClip(
     recorder: ClipRecorder,
@@ -243,9 +294,7 @@ async function recordClip(
         await recording.stopAndUnload();
     };
     // Stops and unloads without uploading, for the paths that give the recording up.
-    const releaseQuietly = () => {
-        release().catch(() => {});
-    };
+    const releaseQuietly = () => release().catch(() => {});
 
     try {
         const granted = await recorder.requestPermission();
@@ -259,17 +308,17 @@ async function recordClip(
         recording = recorder.createRecording();
         await recording.prepare();
         if (signal.aborted) {
-            releaseQuietly();
+            await releaseQuietly();
             return null;
         }
         await recording.start();
         if (signal.aborted) {
-            releaseQuietly();
+            await releaseQuietly();
             return null;
         }
     }
     catch (error) {
-        releaseQuietly();
+        await releaseQuietly();
         if (signal.aborted) return null;
         return { kind: 'microphone', reason: 'recording could not start (' + describeErrorName(error) + ')' };
     }
@@ -278,7 +327,7 @@ async function recordClip(
         await wait(RECORDING_DURATION_MS, signal);
     }
     catch {
-        releaseQuietly();
+        await releaseQuietly();
         return null;
     }
 

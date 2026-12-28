@@ -13,7 +13,9 @@ import { RootStackParamList } from '../types';
 import {
   type ClipRecorder,
   type ListenRunEffects,
+  type ListenSession,
   type RecognitionFailureKind,
+  createListenSession,
   runListen,
   waitUnlessAborted,
 } from '../supports/helpers/RecognitionOutcome.Helper';
@@ -80,15 +82,19 @@ const clipRecorder: ClipRecorder = {
 
 const LoadingModal: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'LoadingModal'>>();
-  const abortControllerRef = useRef(new AbortController());
-  const listeningRef = useRef(false);
+  const sessionRef = useRef<ListenSession | null>(null);
   const [failure, setFailure] = useState<RecognitionFailureKind | null>(null);
 
   useEffect(() => {
-    listen();
+    // Each run of this effect gets its own session and abort signal: Fast Refresh re-runs
+    // effects but keeps refs. The new session waits until the previous run has released
+    // the microphone before it records.
+    const session = createListenSession((signal) => runListen(effects, signal), sessionRef.current);
+    sessionRef.current = session;
+    session.listen();
 
-    // Aborting ends the run, which releases the recording in progress.
-    return () => abortControllerRef.current.abort();
+    // Ending the session ends its run, which releases the recording in progress.
+    return () => session.end();
   }, []);
 
   const effects: ListenRunEffects<SongModel> = {
@@ -96,7 +102,8 @@ const LoadingModal: React.FC = () => {
     upload: (base64, signal) => sendMusicAndRecognizeSong({ base64 } as RecognitionModel, signal),
     authenticate: (signal) => authenticate(signal),
     wait: waitUnlessAborted,
-    navigate: (song) => navigation.navigate('SongPage', song),
+    // The modal gives its place to the song, so going back from SongPage lands on Home.
+    navigate: (song) => navigation.replace('SongPage', song),
     setFailure,
     log: {
       retry: (line) => {
@@ -106,21 +113,10 @@ const LoadingModal: React.FC = () => {
     },
   };
 
-  // Starts a listen run (see runListen), unless one is already running.
-  const listen = async () => {
-    if (listeningRef.current) return;
-    listeningRef.current = true;
-    try {
-      await runListen(effects, abortControllerRef.current.signal);
-    } finally {
-      listeningRef.current = false;
-    }
-  };
-
   const close = () => navigation.goBack();
 
   const retry = () => {
-    listen();
+    sessionRef.current?.listen();
   };
 
   const errorCopy = failure === null ? null : RecognitionErrors[failure];

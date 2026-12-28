@@ -15,6 +15,7 @@ import {
     describeErrorName,
     waitUnlessAborted,
     runListen,
+    createListenSession,
 } from './RecognitionOutcome.Helper.ts';
 import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../constants/RecognitionErrors.Constant.ts';
 
@@ -345,6 +346,214 @@ test('runListen: an upload that answers after the abort is ignored', async () =>
     }
 });
 
+// A promise with its resolve and reject exposed, to hold a fake step until the test lets it go.
+function deferred() {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+// Lets every pending promise callback run.
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('runListen: a recording given up on any path ends the run only after it is released', async () => {
+    // [how the recording is given up, the step it happens in, what that step does]
+    const cases = [
+        ['abort in prepare', 'prepare', 'abort'],
+        ['abort in start', 'start', 'abort'],
+        ['prepare rejects', 'prepare', 'reject'],
+        ['start rejects', 'start', 'reject'],
+        ['abort in wait', 'wait', 'abort'],
+    ];
+    for (const [name, at, action] of cases) {
+        const controller = new AbortController();
+        const unloaded = deferred();
+        let stops = 0;
+        let uploads = 0;
+        let navigations = 0;
+        // Aborts the run or throws, when this is the step the case gives the recording up in.
+        const step = (current) => {
+            if (current !== at) return;
+            if (action === 'reject') throw new Error('native details');
+            controller.abort();
+        };
+        const effects = {
+            record: {
+                requestPermission: async () => true,
+                setAudioMode: async () => {},
+                createRecording: () => ({
+                    prepare: async () => step('prepare'),
+                    start: async () => step('start'),
+                    stopAndUnload: () => {
+                        stops++;
+                        return unloaded.promise;
+                    },
+                    readBase64: async () => 'clip',
+                }),
+            },
+            upload: async () => {
+                uploads++;
+                throw new Error('not reached');
+            },
+            authenticate: async () => {},
+            wait: async (ms, signal) => {
+                step('wait');
+                if (signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+            },
+            navigate: () => {
+                navigations++;
+            },
+            setFailure: () => {},
+            log: { retry: () => {}, stop: () => {} },
+        };
+
+        let ended = false;
+        const run = runListen(effects, controller.signal).then(() => {
+            ended = true;
+        });
+        await settle();
+        assert.equal(stops, 1, name);
+        assert.equal(ended, false, name + ': the run ended before the recording was released');
+
+        unloaded.resolve();
+        await run;
+        assert.equal(ended, true, name);
+        assert.equal(stops, 1, name);
+        assert.equal(uploads, 0, name + ': uploaded a given-up recording');
+        assert.equal(navigations, 0, name + ': navigated');
+    }
+});
+
+// A fake listen run for createListenSession: each call is recorded with its signal and
+// waits on its own deferred, so the test decides when the run ends.
+function fakeSessionRun() {
+    const runs = [];
+    const run = (signal) => {
+        const done = deferred();
+        runs.push({ signal, done });
+        return done.promise;
+    };
+    return { run, runs };
+}
+
+test('createListenSession: runs with a signal that is not aborted', async () => {
+    const { run, runs } = fakeSessionRun();
+    const session = createListenSession(run);
+    const listening = session.listen();
+    await settle();
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].signal.aborted, false);
+    runs[0].done.resolve();
+    await listening;
+});
+
+test('createListenSession: a second listen while running does not start another run', async () => {
+    const { run, runs } = fakeSessionRun();
+    const session = createListenSession(run);
+    const first = session.listen();
+    const second = session.listen();
+    await settle();
+    assert.equal(runs.length, 1);
+    assert.equal(first, second);
+    runs[0].done.resolve();
+    await first;
+});
+
+test('createListenSession: listen runs again after the run ended', async () => {
+    const { run, runs } = fakeSessionRun();
+    const session = createListenSession(run);
+    const first = session.listen();
+    await settle();
+    runs[0].done.resolve();
+    await first;
+    await session.idle();
+
+    const again = session.listen();
+    await settle();
+    assert.equal(runs.length, 2);
+    assert.equal(runs[1].signal, runs[0].signal);
+    assert.equal(runs[1].signal.aborted, false);
+    runs[1].done.resolve();
+    await again;
+});
+
+test('createListenSession: end aborts the running signal and later listens do nothing', async () => {
+    const { run, runs } = fakeSessionRun();
+    const session = createListenSession(run);
+    const listening = session.listen();
+    await settle();
+    session.end();
+    assert.equal(runs[0].signal.aborted, true);
+    runs[0].done.resolve();
+    await listening;
+
+    await session.listen();
+    await settle();
+    assert.equal(runs.length, 1);
+});
+
+test('createListenSession: a session made after an ended one (Fast Refresh) starts with a fresh signal and waits for the old run to settle', async () => {
+    const { run, runs } = fakeSessionRun();
+    const old = createListenSession(run);
+    const oldListening = old.listen();
+    await settle();
+    old.end();
+
+    const session = createListenSession(run, old);
+    const listening = session.listen();
+    await settle();
+    assert.equal(runs.length, 1, 'the new run started before the old one settled');
+
+    runs[0].done.resolve();
+    await oldListening;
+    await settle();
+    assert.equal(runs.length, 2);
+    assert.equal(runs[1].signal.aborted, false);
+    assert.notEqual(runs[1].signal, runs[0].signal);
+    runs[1].done.resolve();
+    await listening;
+    assert.equal(runs.length, 2);
+});
+
+test('createListenSession: a session ended while waiting for the previous run never runs', async () => {
+    const { run, runs } = fakeSessionRun();
+    const old = createListenSession(run);
+    old.listen();
+    await settle();
+    old.end();
+
+    const session = createListenSession(run, old);
+    const listening = session.listen();
+    session.end();
+    runs[0].done.resolve();
+    await listening;
+    await settle();
+    assert.equal(runs.length, 1);
+});
+
+test('createListenSession: idle resolves even if the previous run rejected', async () => {
+    const { run, runs } = fakeSessionRun();
+    const old = createListenSession(run);
+    const oldListening = old.listen();
+    await settle();
+    old.end();
+
+    const session = createListenSession(run, old);
+    const listening = session.listen();
+    runs[0].done.reject(new Error('stop failed'));
+    await assert.rejects(oldListening, /stop failed/);
+    await old.idle();
+    await settle();
+    assert.equal(runs.length, 2);
+    assert.equal(runs[1].signal.aborted, false);
+    runs[1].done.resolve();
+    await listening;
+});
+
 test('log lines are single lines in the documented format', () => {
     const lines = [
         [formatAttemptFailedLine(1, 'HTTP 404', 'listenAgain'), '[Recognition] attempt 1/3 failed: HTTP 404, listening again in 2 s'],
@@ -465,17 +674,22 @@ test('every failure kind has Spanish copy, exactly as approved', () => {
     assert.equal(RETRY_BUTTON_LABEL, 'Reintentar');
 });
 
-test('the Loading modal runs runListen with the real effects and never logs a raw error', () => {
+test('the Loading modal runs runListen in a listen session with the real effects and never logs a raw error', () => {
     const source = readFileSync(new URL('../../modals/Loading.Modal.tsx', import.meta.url), 'utf8');
     assert.doesNotMatch(source, /console\.error/);
     assert.doesNotMatch(source, /Recognition error/);
-    assert.match(source, /await runListen\(effects, abortControllerRef\.current\.signal\)/);
+    assert.match(source, /createListenSession\(\(signal\) => runListen\(effects, signal\), sessionRef\.current\)/);
+    // Each effect run keeps its session for Reintentar and starts listening with it.
+    assert.match(source, /sessionRef\.current = session;\s*session\.listen\(\);/);
+    assert.match(source, /const retry = \(\) => \{\s*sessionRef\.current\?\.listen\(\);\s*\};/);
+    // The song takes the modal's place, so going back from SongPage lands on Home.
+    assert.match(source, /navigate: \(song\) => navigation\.replace\('SongPage', song\),/);
     assert.match(source, /wait: waitUnlessAborted,/);
     assert.match(source, /authenticate: \(signal\) => authenticate\(signal\),/);
     assert.match(source, /return permission\.granted;/);
     assert.match(source, /retry: \(line\) => \{\s*if \(__DEV__\) console\.log\(line\);\s*\}/);
     assert.match(source, /stop: \(line\) => console\.warn\(line\)/);
-    // Closing only aborts: the run releases the recording it made.
-    assert.match(source, /return \(\) => abortControllerRef\.current\.abort\(\);/);
+    // Closing only ends the session: the run releases the recording it made.
+    assert.match(source, /return \(\) => session\.end\(\);/);
     assert.doesNotMatch(source, /stopAndUnloadAsync\(\)\.catch/);
 });
