@@ -77,6 +77,17 @@ export function nextStep(kind: RecognitionFailureKind, attempt: number, sessionR
     return 'stop';
 }
 
+/**
+ * Whether Reintentar resends the recording that was sent, with its key, instead of
+ * recording again. Only when the upload got no usable answer (no answer in time, a
+ * connection failure or a success response that is not a song): the API may have the
+ * result stored under that key, and a resend gets it without recognising the clip again.
+ * Every other failure records again with a new key.
+ */
+export function retryResendsRecording(kind: RecognitionFailureKind): boolean {
+    return kind === 'uploadTimeout' || kind === 'network' || kind === 'invalidResponse';
+}
+
 /** Log line for an attempt that failed but doesn't end the run. */
 export function formatAttemptFailedLine(attempt: number, description: string, step: 'listenAgain' | 'renewSession'): string {
     const next = step === 'listenAgain'
@@ -212,6 +223,9 @@ export type ClipRecorder = {
 /** A recording as it is sent: its audio and the idempotency key that goes with it. */
 export type KeptUpload = { base64: string; key: string };
 
+/** What one screen's listen runs share: the upload Reintentar resends (see runListen). */
+export type ListenMemory = { kept: KeptUpload | null };
+
 /** The side effects of a listen run, so the run itself has none of its own. */
 export type ListenRunEffects<Song> = {
     record: ClipRecorder;
@@ -243,26 +257,43 @@ type SendResult<Song> = { song: Song } | { failure: RecognitionFailure };
 
 /**
  * One listen run: records and sends clips until a song is recognised or a failure ends
- * the run (see nextStep). Aborting the signal ends the run at its next step without
- * uploading, logging or changing state, and releases the recording in progress.
+ * the run (see nextStep). If the previous run kept its upload (see retryResendsRecording),
+ * this run resends it first, without recording. Aborting the signal ends the run at its
+ * next step without uploading, logging or changing state, and releases the recording in
+ * progress.
  */
-export async function runListen<Song>(effects: ListenRunEffects<Song>, signal: AbortSignal): Promise<void> {
+export async function runListen<Song>(
+    effects: ListenRunEffects<Song>,
+    signal: AbortSignal,
+    memory: ListenMemory = { kept: null },
+): Promise<void> {
     effects.setFailure(null);
+
+    // A kept upload is resent once; only a stop that keeps it again offers it to the next run.
+    let resend = memory.kept;
+    memory.kept = null;
 
     let attempt = 1;
     let sessionRenewed = false;
     try {
         while (true) {
-            const clip = await recordClip(effects.record, effects.wait, signal);
-            if (signal.aborted || clip === null) return;
-            if ('reason' in clip) {
-                effects.log.stop(formatRecordingStoppedLine(attempt, clip.reason));
-                effects.setFailure(clip.kind);
-                return;
+            let upload: KeptUpload;
+            if (resend !== null) {
+                upload = resend;
+                resend = null;
+            }
+            else {
+                const clip = await recordClip(effects.record, effects.wait, signal);
+                if (signal.aborted || clip === null) return;
+                if ('reason' in clip) {
+                    effects.log.stop(formatRecordingStoppedLine(attempt, clip.reason));
+                    effects.setFailure(clip.kind);
+                    return;
+                }
+                // Each new recording gets its own key; the 401 resend below reuses both.
+                upload = { base64: clip.base64, key: effects.createKey() };
             }
 
-            // Each new recording gets its own key; the 401 resend below reuses both.
-            const upload: KeptUpload = { base64: clip.base64, key: effects.createKey() };
             let result = await sendRecording(effects, upload, signal);
             if (signal.aborted) return;
             if ('failure' in result && nextStep(result.failure.kind, attempt, sessionRenewed) === 'renewSession') {
@@ -282,6 +313,9 @@ export async function runListen<Song>(effects: ListenRunEffects<Song>, signal: A
 
             const step = nextStep(result.failure.kind, attempt, sessionRenewed);
             if (step !== 'listenAgain') {
+                if (retryResendsRecording(result.failure.kind)) {
+                    memory.kept = upload;
+                }
                 effects.log.stop(formatStoppedLine(attempt, result.failure.description));
                 effects.setFailure(result.failure.kind);
                 return;

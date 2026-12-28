@@ -14,6 +14,7 @@ import { RootStackParamList } from '../types';
 import {
   type ClipRecorder,
   type ListenRunEffects,
+  type ListenMemory,
   type ListenSession,
   type RecognitionFailureKind,
   createListenSession,
@@ -90,8 +91,10 @@ const LoadingModal: React.FC = () => {
   useEffect(() => {
     // Each run of this effect gets its own session and abort signal: Fast Refresh re-runs
     // effects but keeps refs. The new session waits until the previous run has released
-    // the microphone before it records.
-    const session = createListenSession((signal) => runListen(effects, signal), sessionRef.current);
+    // the microphone before it records. The upload Reintentar resends lives with the session,
+    // so closing drops it.
+    const memory: ListenMemory = { kept: null };
+    const session = createListenSession((signal) => runListen(effects, signal, memory), sessionRef.current);
     sessionRef.current = session;
     session.listen();
 

@@ -10,6 +10,7 @@ import {
     UPLOAD_TIMEOUT_MS,
     classifyRecognitionError,
     nextStep,
+    retryResendsRecording,
     formatAttemptFailedLine,
     formatStoppedLine,
     formatRecordingStoppedLine,
@@ -110,6 +111,14 @@ test('service, request, network and microphone failures stop at once', () => {
     }
 });
 
+test('retryResendsRecording: only timeouts, connection failures and bad responses resend', () => {
+    const resending = ['uploadTimeout', 'network', 'invalidResponse'];
+    assert.equal(ALL_KINDS.length, 10);
+    for (const kind of ALL_KINDS) {
+        assert.equal(retryResendsRecording(kind), resending.includes(kind), kind);
+    }
+});
+
 // Fake side effects for runListen. Every call is recorded in `calls`, in order. `uploads`
 // scripts what each upload does: a status (rejects with a Response, like apiPost), 'song'
 // (resolves), 'hang' (never answers; rejects with an AbortError once its signal is
@@ -119,7 +128,8 @@ test('service, request, network and microphone failures stop at once', () => {
 // An aborted upload rejects with an AbortError, like fetch, unless `answerAfterAbort`
 // (a response that was already on its way). Each upload's idempotency key is recorded
 // in `keys`, in order.
-function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null, authenticateError = null, answerAfterAbort = false } = {}) {
+// `memory` is the ListenMemory every `run()` shares, like the modal's runs (Reintentar).
+function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null, authenticateError = null, answerAfterAbort = false, memory = { kept: null } } = {}) {
     const controller = new AbortController();
     const calls = [];
     const keys = [];
@@ -192,9 +202,9 @@ function fakeRun({ uploads = [], permission = true, failAt = {}, abortAt = null,
         },
     };
     return {
-        run: () => runListen(effects, controller.signal),
+        run: () => runListen(effects, controller.signal, memory),
         abort: () => controller.abort(),
-        calls, keys, uploadSignals, recordings, failures, lines,
+        calls, keys, uploadSignals, recordings, failures, lines, memory,
         // Each recording that was made was stopped and unloaded exactly once.
         assertEachRecordingReleasedOnce() {
             for (const recording of recordings) {
@@ -394,6 +404,7 @@ test('runListen: a response that is not a song stops with invalidResponse', asyn
         assert.deepEqual(run.calls, RECORD(1), JSON.stringify(value));
         assert.deepEqual(run.failures, [null, 'invalidResponse'], JSON.stringify(value));
         assert.deepEqual(run.lines, { retry: [], stop: ['[Recognition] stopped after attempt 1: response is not a song'] });
+        assert.deepEqual(run.memory.kept, { base64: 'clip-1', key: 'key-1' }, JSON.stringify(value));
     }
 });
 
@@ -414,6 +425,7 @@ test('runListen: an upload with no answer stops after 30 s with the timeout fail
         assert.deepEqual(run.failures, [null, 'uploadTimeout']);
         assert.deepEqual(run.lines, { retry: [], stop: ['[Recognition] stopped after attempt 1: no response within 30 s'] });
         assert.equal(run.uploadSignals[0].aborted, true);
+        assert.deepEqual(run.memory.kept, { base64: 'clip-1', key: 'key-1' });
 
         // Nothing more is sent by itself.
         mock.timers.tick(2 * UPLOAD_TIMEOUT_MS);
@@ -440,9 +452,109 @@ test('runListen: aborting keeps nothing and logs nothing', async () => {
         assert.deepEqual(run.calls, RECORD(1));
         assert.deepEqual(run.failures, [null]);
         assert.deepEqual(run.lines, { retry: [], stop: [] });
+        assert.equal(run.memory.kept, null);
+
+        // Also while resending a kept upload: it is dropped, not kept again.
+        const resend = fakeRun({ uploads: ['hang'], memory: { kept: { base64: 'clip-9', key: 'key-9' } } });
+        const resending = resend.run();
+        await settle();
+        resend.abort();
+        await resending;
+        mock.timers.tick(UPLOAD_TIMEOUT_MS);
+        await settle();
+        assert.deepEqual(resend.calls, ['upload clip-9']);
+        assert.deepEqual(resend.lines, { retry: [], stop: [] });
+        assert.equal(resend.memory.kept, null);
     }
     finally {
         mock.timers.reset();
+    }
+});
+
+test('runListen: Reintentar resends the kept recording without recording', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const run = fakeRun({ uploads: ['hang', 'hang', 'song'] });
+        const first = run.run();
+        await settle();
+        mock.timers.tick(UPLOAD_TIMEOUT_MS);
+        await first;
+        assert.deepEqual(run.memory.kept, { base64: 'clip-1', key: 'key-1' });
+
+        // The resend times out too: the same pair is kept again.
+        let before = run.calls.length;
+        const second = run.run();
+        await settle();
+        mock.timers.tick(UPLOAD_TIMEOUT_MS);
+        await second;
+        assert.deepEqual(run.calls.slice(before), ['upload clip-1']);
+        assert.deepEqual(run.failures, [null, 'uploadTimeout', null, 'uploadTimeout']);
+        assert.deepEqual(run.memory.kept, { base64: 'clip-1', key: 'key-1' });
+
+        before = run.calls.length;
+        await run.run();
+        assert.deepEqual(run.calls.slice(before), ['upload clip-1', 'navigate Song']);
+        assert.deepEqual(run.keys, ['key-1', 'key-1', 'key-1']);
+        assert.equal(run.recordings.length, 1);
+        assert.equal(run.memory.kept, null);
+        assert.deepEqual(run.failures, [null, 'uploadTimeout', null, 'uploadTimeout', null]);
+    }
+    finally {
+        mock.timers.reset();
+    }
+});
+
+test('runListen: a network failure keeps the recording for Reintentar', async () => {
+    const run = fakeRun({ uploads: [new TypeError('Network request failed'), 'song'] });
+    await run.run();
+    assert.deepEqual(run.failures, [null, 'network']);
+    assert.deepEqual(run.memory.kept, { base64: 'clip-1', key: 'key-1' });
+
+    const before = run.calls.length;
+    await run.run();
+    assert.deepEqual(run.calls.slice(before), ['upload clip-1', 'navigate Song']);
+    assert.deepEqual(run.keys, ['key-1', 'key-1']);
+    assert.equal(run.memory.kept, null);
+});
+
+test('runListen: Reintentar after a response that is not a song resends the same recording', async () => {
+    const run = fakeRun({ uploads: [{ value: {} }, 'song'] });
+    await run.run();
+    const before = run.calls.length;
+    await run.run();
+    assert.deepEqual(run.calls.slice(before), ['upload clip-1', 'navigate Song']);
+    assert.deepEqual(run.keys, ['key-1', 'key-1']);
+});
+
+test('runListen: other failures keep nothing and Reintentar records again', async () => {
+    // [case, fakeRun options]
+    const cases = [
+        ['HTTP 400', { uploads: [400, 'song'] }],
+        ['HTTP 500', { uploads: [500, 'song'] }],
+        ['HTTP 502', { uploads: [502, 'song'] }],
+        ['HTTP 504', { uploads: [504, 'song'] }],
+        ['HTTP 401 twice', { uploads: [401, 401, 'song'] }],
+        ['HTTP 404 three times', { uploads: [404, 404, 404, 'song'] }],
+        ['HTTP 422 three times', { uploads: [422, 422, 422, 'song'] }],
+        ['microphone denied', { permission: false }],
+        ['recording unreadable', { failAt: { read: new Error('x') } }],
+        ['unexpected error', { uploads: [401, 'song'], authenticateError: new Error('x') }],
+    ];
+    for (const [name, options] of cases) {
+        const run = fakeRun(options);
+        await run.run();
+        assert.equal(run.memory.kept, null, name);
+        const keysBefore = run.keys.length;
+        const before = run.calls.length;
+        await run.run();
+        assert.equal(run.calls[before], 'permission', name);
+        // Any upload of the new run carries a key not used before.
+        for (const key of run.keys.slice(keysBefore)) {
+            assert.ok(!run.keys.slice(0, keysBefore).includes(key), name + ' reused ' + key);
+        }
+        if (options.uploads?.at(-1) === 'song' && !options.authenticateError) {
+            assert.deepEqual(run.calls.slice(before), [...RECORD(run.recordings.length), 'navigate Song'], name);
+        }
     }
 });
 
@@ -885,7 +997,9 @@ test('the Loading modal runs runListen in a listen session with the real effects
     const source = readFileSync(new URL('../../modals/Loading.Modal.tsx', import.meta.url), 'utf8');
     assert.doesNotMatch(source, /console\.error/);
     assert.doesNotMatch(source, /Recognition error/);
-    assert.match(source, /createListenSession\(\(signal\) => runListen\(effects, signal\), sessionRef\.current\)/);
+    assert.match(source, /createListenSession\(\(signal\) => runListen\(effects, signal, memory\), sessionRef\.current\)/);
+    // The upload Reintentar resends belongs to the effect run, so closing the modal drops it.
+    assert.match(source, /const memory: ListenMemory = \{ kept: null \};/);
     // Each effect run keeps its session for Reintentar and starts listening with it.
     assert.match(source, /sessionRef\.current = session;\s*session\.listen\(\);/);
     assert.match(source, /const retry = \(\) => \{\s*sessionRef\.current\?\.listen\(\);\s*\};/);
