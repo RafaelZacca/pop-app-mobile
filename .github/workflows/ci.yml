@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [development]
+  push:
+    branches: [development]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # Cancel superseded runs on pull requests; every push to development gets its own run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Lint, typecheck, test and coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Set up Node from .nvmrc
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint (check only, no warnings allowed)
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests with coverage
+        # Node's built-in coverage, test files excluded; the lcov file feeds the coverage check.
+        run: |
+          node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
+            --test --experimental-test-coverage --test-coverage-exclude='**/*.test.mjs' \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=lcov --test-reporter-destination="$RUNNER_TEMP/pr.lcov" \
+            supports/helpers/*.test.mjs
+
+      # The base branch steps run last, so a base/ folder can never affect lint, typecheck or tests.
+      - name: Check out the base branch
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+
+      - name: Install base branch dependencies
+        if: github.event_name == 'pull_request'
+        working-directory: base
+        run: npm ci
+
+      - name: Measure base branch coverage
+        if: github.event_name == 'pull_request'
+        working-directory: base
+        # Same command as "Unit tests with coverage", so the base needs no test script of its own.
+        run: |
+          node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
+            --test --experimental-test-coverage --test-coverage-exclude='**/*.test.mjs' \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=lcov --test-reporter-destination="$RUNNER_TEMP/base.lcov" \
+            supports/helpers/*.test.mjs \
+            || { echo "::error::Cannot measure the base branch coverage: its unit tests failed"; exit 1; }
+
+      - name: Coverage check
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            node .github/scripts/coverage-compare.js "$RUNNER_TEMP/pr.lcov" "$RUNNER_TEMP/base.lcov"
+          else
+            node .github/scripts/coverage-compare.js "$RUNNER_TEMP/pr.lcov"
+          fi
