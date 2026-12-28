@@ -373,6 +373,8 @@ test('runListen: a recording given up on any path ends the run only after it is 
         const controller = new AbortController();
         const unloaded = deferred();
         let stops = 0;
+        let uploads = 0;
+        let navigations = 0;
         // Aborts the run or throws, when this is the step the case gives the recording up in.
         const step = (current) => {
             if (current !== at) return;
@@ -393,13 +395,18 @@ test('runListen: a recording given up on any path ends the run only after it is 
                     readBase64: async () => 'clip',
                 }),
             },
-            upload: async () => assert.fail(name + ': uploaded a given-up recording'),
+            upload: async () => {
+                uploads++;
+                throw new Error('not reached');
+            },
             authenticate: async () => {},
             wait: async (ms, signal) => {
                 step('wait');
                 if (signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
             },
-            navigate: () => assert.fail(name + ': navigated'),
+            navigate: () => {
+                navigations++;
+            },
             setFailure: () => {},
             log: { retry: () => {}, stop: () => {} },
         };
@@ -416,6 +423,8 @@ test('runListen: a recording given up on any path ends the run only after it is 
         await run;
         assert.equal(ended, true, name);
         assert.equal(stops, 1, name);
+        assert.equal(uploads, 0, name + ': uploaded a given-up recording');
+        assert.equal(navigations, 0, name + ': navigated');
     }
 });
 
