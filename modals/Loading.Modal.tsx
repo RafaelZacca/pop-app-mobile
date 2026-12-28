@@ -96,7 +96,8 @@ const LoadingModal: React.FC = () => {
     upload: (base64, signal) => sendMusicAndRecognizeSong({ base64 } as RecognitionModel, signal),
     authenticate: (signal) => authenticate(signal),
     wait: waitUnlessAborted,
-    navigate: (song) => navigation.navigate('SongPage', song),
+    // The modal gives its place to the song, so going back from SongPage lands on Home.
+    navigate: (song) => navigation.replace('SongPage', song),
     setFailure,
     log: {
       retry: (line) => {
