@@ -227,8 +227,8 @@ export async function runListen<Song>(effects: ListenRunEffects<Song>, signal: A
  * Records one clip. A denied permission or a recording that can't start is a microphone
  * failure; a finished recording that can't be read is any other failure. Returns null
  * when the signal was aborted. This function is the only owner of the recording it makes
- * and releases it exactly once on every path out (expo-av allows only one prepared
- * recording at a time).
+ * and releases it exactly once on every path out, before returning (expo-av allows only
+ * one prepared recording at a time).
  */
 async function recordClip(
     recorder: ClipRecorder,
@@ -243,9 +243,7 @@ async function recordClip(
         await recording.stopAndUnload();
     };
     // Stops and unloads without uploading, for the paths that give the recording up.
-    const releaseQuietly = () => {
-        release().catch(() => {});
-    };
+    const releaseQuietly = () => release().catch(() => {});
 
     try {
         const granted = await recorder.requestPermission();
@@ -259,17 +257,17 @@ async function recordClip(
         recording = recorder.createRecording();
         await recording.prepare();
         if (signal.aborted) {
-            releaseQuietly();
+            await releaseQuietly();
             return null;
         }
         await recording.start();
         if (signal.aborted) {
-            releaseQuietly();
+            await releaseQuietly();
             return null;
         }
     }
     catch (error) {
-        releaseQuietly();
+        await releaseQuietly();
         if (signal.aborted) return null;
         return { kind: 'microphone', reason: 'recording could not start (' + describeErrorName(error) + ')' };
     }
@@ -278,7 +276,7 @@ async function recordClip(
         await wait(RECORDING_DURATION_MS, signal);
     }
     catch {
-        releaseQuietly();
+        await releaseQuietly();
         return null;
     }
 

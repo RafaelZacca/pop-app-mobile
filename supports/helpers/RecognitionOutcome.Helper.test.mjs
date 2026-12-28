@@ -345,6 +345,63 @@ test('runListen: an upload that answers after the abort is ignored', async () =>
     }
 });
 
+// A promise with its resolve and reject exposed, to hold a fake step until the test lets it go.
+function deferred() {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+// Lets every pending promise callback run.
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('runListen: an aborted run ends only after its recording is released', async () => {
+    const controller = new AbortController();
+    const unloaded = deferred();
+    let stops = 0;
+    const effects = {
+        record: {
+            requestPermission: async () => true,
+            setAudioMode: async () => {},
+            createRecording: () => ({
+                prepare: async () => {},
+                start: async () => {},
+                stopAndUnload: () => {
+                    stops++;
+                    return unloaded.promise;
+                },
+                readBase64: async () => 'clip',
+            }),
+        },
+        upload: async () => ({ title: 'Song' }),
+        authenticate: async () => {},
+        wait: async (ms, signal) => {
+            controller.abort();
+            if (signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+        },
+        navigate: () => assert.fail('navigated after the abort'),
+        setFailure: () => {},
+        log: { retry: () => {}, stop: () => {} },
+    };
+
+    let ended = false;
+    const run = runListen(effects, controller.signal).then(() => {
+        ended = true;
+    });
+    await settle();
+    assert.equal(stops, 1);
+    assert.equal(ended, false, 'the run ended before the recording was released');
+
+    unloaded.resolve();
+    await run;
+    assert.equal(ended, true);
+    assert.equal(stops, 1);
+});
+
 test('log lines are single lines in the documented format', () => {
     const lines = [
         [formatAttemptFailedLine(1, 'HTTP 404', 'listenAgain'), '[Recognition] attempt 1/3 failed: HTTP 404, listening again in 2 s'],
