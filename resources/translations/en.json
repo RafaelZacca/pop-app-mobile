@@ -1,0 +1,61 @@
+{
+  "home": {
+    "listen": "Listen",
+    "phrases": [
+      "Music takes you to that magical world where you are free to be and to feel",
+      "Music is the most direct art: it enters through the ear and leaves through the heart",
+      "Music is the wine that fills the cup of silence",
+      "When times are bad, play good music",
+      "Without music, life would be a mistake",
+      "Music can name the unnameable and communicate the unknown",
+      "Music is the place where we all meet at some point",
+      "Whoever listens to music feels their solitude suddenly fill with people"
+    ]
+  },
+  "listening": {
+    "inProgress": "Listening..."
+  },
+  "song": {
+    "back": "Back",
+    "recommendations": "Recommendations"
+  },
+  "recommendations": {
+    "yourSong": "Your song",
+    "title": "Recommendations"
+  },
+  "errors": {
+    "noMatch": {
+      "title": "We couldn't recognize the song",
+      "message": "Move your phone closer to the music and try again."
+    },
+    "unusableAudio": {
+      "title": "We couldn't process the recording",
+      "message": "Try a clearer recording, close to the music."
+    },
+    "serviceUnavailable": {
+      "title": "The recognition service is unavailable",
+      "message": "Try again in a few minutes."
+    },
+    "serviceTimeout": {
+      "title": "The recognition service took too long",
+      "message": "Try again in a few minutes."
+    },
+    "unauthorized": {
+      "title": "We couldn't sign you in",
+      "message": "Check your connection and try again."
+    },
+    "network": {
+      "title": "We couldn't reach the server",
+      "message": "Check your connection and try again."
+    },
+    "somethingWentWrong": {
+      "title": "Something went wrong",
+      "message": "Try again later."
+    },
+    "microphone": {
+      "title": "We can't use the microphone",
+      "message": "Allow microphone access in Settings and try again."
+    },
+    "retry": "Try again"
+  }
+}

@@ -23,7 +23,8 @@ import {
 } from '../supports/helpers/RecognitionOutcome.Helper';
 import { authenticate } from '../supports/helpers/Authentication.Helper';
 import { isRecognizedSong } from '../supports/helpers/SongResponse.Helper';
-import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../supports/constants/RecognitionErrors.Constant';
+import { RecognitionErrors } from '../supports/constants/RecognitionErrors.Constant';
+import { t } from '../supports/helpers/Translation.Helper';
 
 const AudioOptions: Audio.RecordingOptions = {
     android: {
@@ -154,16 +155,16 @@ const LoadingModal: React.FC = () => {
               style={styles.animation}
             />
           </View>
-          <Text style={styles.actionDescription}>Escuchando...</Text>
+          <Text style={styles.actionDescription}>{t('listening.inProgress')}</Text>
         </>
       ) : (
         <View style={styles.errorContainer}>
-          <Text style={styles.errorTitle}>{errorCopy.title}</Text>
-          <Text style={styles.errorMessage}>{errorCopy.message}</Text>
+          <Text style={styles.errorTitle}>{t(errorCopy.title)}</Text>
+          <Text style={styles.errorMessage}>{t(errorCopy.message)}</Text>
           <View style={styles.retryButtonContainer}>
             <ButtonControl onPress={retry} iosStyle={styles.retryTouchable}>
               <View style={styles.retryButton}>
-                <Text style={styles.retryButtonText}>{RETRY_BUTTON_LABEL}</Text>
+                <Text style={styles.retryButtonText}>{t('errors.retry')}</Text>
               </View>
             </ButtonControl>
           </View>

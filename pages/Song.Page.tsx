@@ -8,6 +8,7 @@ import { ButtonControl } from '../components/ButtonControl';
 import LottieView from 'lottie-react-native';
 import { BouncingUpControl } from '../components/BouncingUpControl';
 import { Directions, FlingGestureHandler, State as GestureState } from 'react-native-gesture-handler';
+import { t } from '../supports/helpers/Translation.Helper';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'SongPage'>;
 type SongRouteProp = RouteProp<RootStackParamList, 'SongPage'>;
@@ -43,7 +44,7 @@ const SongPage: React.FC = () => {
         <ButtonControl onPress={goBack}>
           <View style={styles.header}>
             <Image style={styles.backArrow} source={require('./../resources/images/back_arrow.png')} />
-            <Text style={styles.backHeaderText}>Atrás</Text>
+            <Text style={styles.backHeaderText}>{t('song.back')}</Text>
           </View>
         </ButtonControl>
 
@@ -74,7 +75,7 @@ const SongPage: React.FC = () => {
               <BouncingUpControl style={styles.bouncingControl}>
                 <Image style={styles.bouncingIcon} source={require('./../resources/images/up_arrow.png')} />
               </BouncingUpControl>
-              <Text style={styles.recommendationsText}>Recomendaciones</Text>
+              <Text style={styles.recommendationsText}>{t('song.recommendations')}</Text>
             </View>
           </FlingGestureHandler>
         </View>
