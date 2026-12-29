@@ -11,6 +11,8 @@ export const RETRY_PAUSE_MS = 2000;
 export const RECORDING_DURATION_MS = 20000;
 // Longest wait for a recognition answer, upload and body included.
 export const UPLOAD_TIMEOUT_MS = 30000;
+// Longest wait for the previous screen's session to release the microphone; after it, the new session records anyway.
+export const PREVIOUS_SESSION_WAIT_MS = 5000;
 
 export type RecognitionFailureKind =
     | 'noMatch'
@@ -191,6 +193,18 @@ export function withUploadTimeout<T>(
     });
 }
 
+/** Resolves when promise settles or after ms milliseconds, whichever comes first. Never rejects. */
+function settledOrAfter(promise: Promise<unknown>, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        const done = () => {
+            clearTimeout(timer);
+            resolve();
+        };
+        promise.then(done, done);
+    });
+}
+
 function createAbortError(): Error {
     const error = new Error('Aborted');
     error.name = 'AbortError';
@@ -345,9 +359,11 @@ export type ListenSession = {
 
 /**
  * A listen session: it owns one abort signal and runs one listen run at a time with it.
- * When it takes over from a previous session (for example after Fast Refresh re-runs the
- * screen's effect), its first run waits until the previous session's run has settled, so
- * the microphone is free again, and is skipped if this session ended in the meantime.
+ * When it takes over from a previous session (a reopened screen, or Fast Refresh re-running
+ * the screen's effect), its first run waits until the previous session's run has settled,
+ * so the microphone is free again, but at most PREVIOUS_SESSION_WAIT_MS. A session ended
+ * while waiting keeps waiting, so a session that follows it still covers the older
+ * release, and then never runs.
  */
 export function createListenSession(
     run: (signal: AbortSignal) => Promise<void>,
@@ -361,7 +377,7 @@ export function createListenSession(
         if (waitFor !== null) {
             const settling = waitFor.idle();
             waitFor = null;
-            await settling;
+            await settledOrAfter(settling, PREVIOUS_SESSION_WAIT_MS);
             if (controller.signal.aborted) return;
         }
         await run(controller.signal);
@@ -382,6 +398,24 @@ export function createListenSession(
     const idle = () => (current === null ? Promise.resolve() : current.then(() => {}, () => {}));
 
     return { listen, end: () => controller.abort(), idle };
+}
+
+/** Hands each new screen's listen session the session made before it (see createListenSession). */
+export type ListenSessionChain = {
+    // Makes a session that follows the last one made with this chain, or `fallback` when
+    // the chain has made none yet (a screen's own previous session, after Fast Refresh).
+    next: (run: (signal: AbortSignal) => Promise<void>, fallback?: ListenSession | null) => ListenSession;
+};
+
+export function createListenSessionChain(): ListenSessionChain {
+    let last: ListenSession | null = null;
+    return {
+        next: (run, fallback = null) => {
+            const session = createListenSession(run, last ?? fallback);
+            last = session;
+            return session;
+        },
+    };
 }
 
 /**

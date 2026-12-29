@@ -8,6 +8,7 @@ import {
     RETRY_PAUSE_MS,
     RECORDING_DURATION_MS,
     UPLOAD_TIMEOUT_MS,
+    PREVIOUS_SESSION_WAIT_MS,
     classifyRecognitionError,
     nextStep,
     retryResendsRecording,
@@ -19,16 +20,18 @@ import {
     withUploadTimeout,
     runListen,
     createListenSession,
+    createListenSessionChain,
 } from './RecognitionOutcome.Helper.ts';
 import { RecognitionErrors, RETRY_BUTTON_LABEL } from '../constants/RecognitionErrors.Constant.ts';
 
 const ALL_KINDS = ['noMatch', 'unusableAudio', 'unauthorized', 'serviceUnavailable', 'serviceTimeout', 'uploadTimeout', 'network', 'microphone', 'invalidResponse', 'other'];
 
-test('the run uses 3 attempts, a 2 s pause, 20 s recordings and a 30 s answer limit', () => {
+test('the run uses 3 attempts, a 2 s pause, 20 s recordings, a 30 s answer limit and waits at most 5 s for the previous session', () => {
     assert.equal(MAX_LISTEN_ATTEMPTS, 3);
     assert.equal(RETRY_PAUSE_MS, 2000);
     assert.equal(RECORDING_DURATION_MS, 20000);
     assert.equal(UPLOAD_TIMEOUT_MS, 30000);
+    assert.equal(PREVIOUS_SESSION_WAIT_MS, 5000);
 });
 
 test('HTTP error responses are classified by status', () => {
@@ -778,6 +781,305 @@ test('createListenSession: idle resolves even if the previous run rejected', asy
     await listening;
 });
 
+test('createListenSession: stops waiting for a previous run that never settles after PREVIOUS_SESSION_WAIT_MS and runs', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const { run, runs } = fakeSessionRun();
+        const old = createListenSession(run);
+        old.listen();
+        await settle();
+        old.end();
+
+        const session = createListenSession(run, old);
+        session.listen();
+        mock.timers.tick(PREVIOUS_SESSION_WAIT_MS - 1);
+        await settle();
+        assert.equal(runs.length, 1, 'the new run started before the limit');
+
+        mock.timers.tick(1);
+        await settle();
+        assert.equal(runs.length, 2);
+        assert.equal(runs[1].signal.aborted, false);
+        assert.notEqual(runs[1].signal, runs[0].signal);
+    }
+    finally {
+        mock.timers.reset();
+    }
+});
+
+test('createListenSession: a session ended during the limited wait never runs', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const { run, runs } = fakeSessionRun();
+        const old = createListenSession(run);
+        old.listen();
+        await settle();
+        old.end();
+
+        const session = createListenSession(run, old);
+        const listening = session.listen();
+        mock.timers.tick(PREVIOUS_SESSION_WAIT_MS - 1);
+        await settle();
+        session.end();
+        mock.timers.tick(PREVIOUS_SESSION_WAIT_MS);
+        await listening;
+        await settle();
+        assert.equal(runs.length, 1);
+    }
+    finally {
+        mock.timers.reset();
+    }
+});
+
+test('createListenSession: a previous run that settles before the limit starts the new run with no added delay and clears the timer', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const scheduled = mock.method(globalThis, 'setTimeout');
+    const cleared = mock.method(globalThis, 'clearTimeout');
+    try {
+        const { run, runs } = fakeSessionRun();
+        const old = createListenSession(run);
+        old.listen();
+        await settle();
+        old.end();
+
+        const session = createListenSession(run, old);
+        session.listen();
+        await settle();
+        assert.equal(runs.length, 1);
+        assert.equal(scheduled.mock.callCount(), 1);
+        assert.equal(scheduled.mock.calls[0].arguments[1], PREVIOUS_SESSION_WAIT_MS);
+
+        runs[0].done.resolve();
+        await settle();
+        assert.equal(runs.length, 2, 'the new run waited for a timer after the previous run settled');
+        assert.equal(cleared.mock.callCount(), 1);
+        assert.deepEqual(cleared.mock.calls[0].arguments, [scheduled.mock.calls[0].result]);
+    }
+    finally {
+        scheduled.mock.restore();
+        cleared.mock.restore();
+        mock.timers.reset();
+    }
+});
+
+test('createListenSession: a previous session with no run in progress adds no delay', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const { run, runs } = fakeSessionRun();
+        const old = createListenSession(run);
+        const oldListening = old.listen();
+        await settle();
+        runs[0].done.resolve();
+        await oldListening;
+        old.end();
+
+        const session = createListenSession(run, old);
+        session.listen();
+        await settle();
+        assert.equal(runs.length, 2);
+        assert.equal(runs[1].signal.aborted, false);
+    }
+    finally {
+        mock.timers.reset();
+    }
+});
+
+// A microphone shared by several screens that, like expo-av, allows one prepared recording
+// at a time for the whole app: prepare throws while another recording is prepared and not
+// yet released. Releasing a prepared recording waits on its own deferred (`release`), so
+// the limit holds until the test resolves it. Unloading a recording that never prepared
+// rejects at once, as expo-av does.
+function fakeOneRecordingRecorder() {
+    const recordings = [];
+    let prepared = null;
+    const createRecording = (screen) => {
+        const recording = { id: recordings.length + 1, screen, prepares: 0, starts: 0, stops: 0, release: deferred() };
+        recordings.push(recording);
+        return {
+            prepare: async () => {
+                recording.prepares++;
+                if (prepared !== null) throw new Error('Only one Recording object can be prepared at a given time.');
+                prepared = recording;
+            },
+            start: async () => {
+                recording.starts++;
+            },
+            stopAndUnload: async () => {
+                recording.stops++;
+                if (prepared !== recording) throw new Error('Cannot unload a Recording that has not been prepared.');
+                await recording.release.promise;
+                prepared = null;
+            },
+            readBase64: async () => 'clip-' + recording.id,
+        };
+    };
+    return { recordings, createRecording, of: (screen) => recordings.filter((recording) => recording.screen === screen) };
+}
+
+// One Loading screen's listen run around the shared recorder. Its recording is under way
+// until the screen is closed (the wait ends only when the signal aborts). It counts its
+// runs and uploads and keeps its failures and log lines.
+function fakeScreen(microphone, name) {
+    const screen = { runs: 0, uploads: 0, failures: [], lines: { retry: [], stop: [] } };
+    const effects = {
+        record: {
+            requestPermission: async () => true,
+            setAudioMode: async () => {},
+            createRecording: () => microphone.createRecording(name),
+        },
+        upload: async () => {
+            screen.uploads++;
+            return { title: 'Song' };
+        },
+        createKey: () => name + '-key',
+        isSong: (value) => value?.title === 'Song',
+        authenticate: async () => {},
+        wait: (ms, signal) => new Promise((resolve, reject) => {
+            const abort = () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+            if (signal.aborted) abort();
+            else signal.addEventListener('abort', abort, { once: true });
+        }),
+        navigate: () => {},
+        setFailure: (kind) => screen.failures.push(kind),
+        log: {
+            retry: (line) => screen.lines.retry.push(line),
+            stop: (line) => screen.lines.stop.push(line),
+        },
+    };
+    screen.run = (signal) => {
+        screen.runs++;
+        return runListen(effects, signal, { kept: null });
+    };
+    return screen;
+}
+
+// Screen A is recording, then closed: its release starts and is held open.
+async function closedWhileRecording(microphone, session) {
+    session.listen();
+    await settle();
+    const [recording] = microphone.of('A');
+    assert.equal(recording.starts, 1, 'A is not recording');
+    session.end();
+    await settle();
+    assert.equal(recording.stops, 1, 'A did not start releasing');
+    return recording;
+}
+
+test('createListenSessionChain: a reopened screen records only after the closed screen released the microphone', async () => {
+    const microphone = fakeOneRecordingRecorder();
+    const chain = createListenSessionChain();
+    const a = fakeScreen(microphone, 'A');
+    const b = fakeScreen(microphone, 'B');
+    const sessionA = chain.next(a.run);
+    const recordingA = await closedWhileRecording(microphone, sessionA);
+
+    const sessionB = chain.next(b.run);
+    sessionB.listen();
+    await settle();
+    assert.deepEqual(b.failures, [], 'B failed before A released the microphone');
+    assert.deepEqual(b.lines, { retry: [], stop: [] });
+    assert.deepEqual(microphone.of('B'), [], 'B prepared before A released');
+    assert.equal(b.runs, 0);
+
+    recordingA.release.resolve();
+    await settle();
+    const recordingsB = microphone.of('B');
+    assert.equal(recordingsB.length, 1);
+    assert.equal(recordingsB[0].prepares, 1);
+    assert.equal(recordingsB[0].starts, 1);
+    assert.deepEqual(b.failures, [null]);
+    assert.deepEqual(b.lines, { retry: [], stop: [] });
+    assert.equal(recordingA.stops, 1);
+
+    sessionB.end();
+    recordingsB[0].release.resolve();
+    await sessionB.idle();
+    assert.equal(a.uploads + b.uploads, 0);
+});
+
+test('createListenSessionChain: without the link, the recorder limit makes the reopened screen fail on the microphone', async () => {
+    const microphone = fakeOneRecordingRecorder();
+    const a = fakeScreen(microphone, 'A');
+    const b = fakeScreen(microphone, 'B');
+    const recordingA = await closedWhileRecording(microphone, createListenSession(a.run));
+
+    const sessionB = createListenSession(b.run, null);
+    await sessionB.listen();
+    assert.deepEqual(b.failures, [null, 'microphone']);
+    assert.deepEqual(b.lines.stop, [formatRecordingStoppedLine(1, 'recording could not start (Error)')]);
+    recordingA.release.resolve();
+    await settle();
+});
+
+test('createListenSessionChain: a screen closed while waiting never records, and only the last screen records once', async () => {
+    const microphone = fakeOneRecordingRecorder();
+    const chain = createListenSessionChain();
+    const a = fakeScreen(microphone, 'A');
+    const b = fakeScreen(microphone, 'B');
+    const c = fakeScreen(microphone, 'C');
+    const recordingA = await closedWhileRecording(microphone, chain.next(a.run));
+
+    const sessionB = chain.next(b.run);
+    const listeningB = sessionB.listen();
+    sessionB.end();
+    const sessionC = chain.next(c.run);
+    sessionC.listen();
+    await settle();
+    assert.deepEqual(microphone.of('B'), []);
+    assert.deepEqual(microphone.of('C'), []);
+
+    recordingA.release.resolve();
+    await listeningB;
+    await settle();
+    assert.equal(b.runs, 0);
+    assert.deepEqual(microphone.of('B'), []);
+    assert.deepEqual(b.failures, []);
+    assert.deepEqual(b.lines, { retry: [], stop: [] });
+    const recordingsC = microphone.of('C');
+    assert.equal(recordingsC.length, 1);
+    assert.equal(recordingsC[0].starts, 1);
+    assert.deepEqual(c.failures, [null]);
+    assert.deepEqual(c.lines, { retry: [], stop: [] });
+    assert.equal(microphone.recordings.length, 2);
+
+    sessionC.end();
+    recordingsC[0].release.resolve();
+    await sessionC.idle();
+});
+
+test('createListenSessionChain: the first session runs at once, an empty chain waits for the fallback, and the last session wins over it', async () => {
+    const { run, runs } = fakeSessionRun();
+    const chain = createListenSessionChain();
+    const first = chain.next(run);
+    first.listen();
+    await settle();
+    assert.equal(runs.length, 1, 'the first session waited');
+
+    // Fast Refresh: the modal module re-runs with an empty chain and the screen's own session as fallback.
+    const refreshed = createListenSessionChain();
+    first.end();
+    const afterRefresh = refreshed.next(run, first);
+    afterRefresh.listen();
+    await settle();
+    assert.equal(runs.length, 1, 'an empty chain ignored the fallback');
+    runs[0].done.resolve();
+    await settle();
+    assert.equal(runs.length, 2);
+
+    // A free fallback is ignored once the chain has a session: the next one waits for afterRefresh.
+    const idle = createListenSession(run);
+    afterRefresh.end();
+    const next = refreshed.next(run, idle);
+    next.listen();
+    await settle();
+    assert.equal(runs.length, 2, 'the fallback won over the last session');
+    runs[1].done.resolve();
+    await settle();
+    assert.equal(runs.length, 3);
+    runs[2].done.resolve();
+    await next.idle();
+});
+
 test('log lines are single lines in the documented format', () => {
     const lines = [
         [formatAttemptFailedLine(1, 'HTTP 404', 'listenAgain'), '[Recognition] attempt 1/3 failed: HTTP 404, listening again in 2 s'],
@@ -997,8 +1299,10 @@ test('the Loading modal runs runListen in a listen session with the real effects
     const source = readFileSync(new URL('../../modals/Loading.Modal.tsx', import.meta.url), 'utf8');
     assert.doesNotMatch(source, /console\.error/);
     assert.doesNotMatch(source, /Recognition error/);
-    assert.match(source, /createListenSession\(\(signal\) => runListen\(effects, signal, memory\), sessionRef\.current\)/);
-    // The upload Reintentar resends belongs to the effect run, so closing the modal drops it.
+    // One chain for the module, so a reopened modal waits for the previous modal's session.
+    assert.match(source, /^const listenSessions = createListenSessionChain\(\);/m);
+    assert.match(source, /listenSessions\.next\(\(signal\) => runListen\(effects, signal, memory\), sessionRef\.current\)/);
+    // The upload Reintentar resends belongs to the effect run; the cleanup drops it on close (asserted below).
     assert.match(source, /const memory: ListenMemory = \{ kept: null \};/);
     // Each effect run keeps its session for Reintentar and starts listening with it.
     assert.match(source, /sessionRef\.current = session;\s*session\.listen\(\);/);
@@ -1015,7 +1319,7 @@ test('the Loading modal runs runListen in a listen session with the real effects
     assert.match(source, /return permission\.granted;/);
     assert.match(source, /retry: \(line\) => \{\s*if \(__DEV__\) console\.log\(line\);\s*\}/);
     assert.match(source, /stop: \(line\) => console\.warn\(line\)/);
-    // Closing only ends the session: the run releases the recording it made.
-    assert.match(source, /return \(\) => session\.end\(\);/);
+    // Closing ends the session (the run releases the recording it made) and drops the kept upload.
+    assert.match(source, /session\.end\(\);\s*memory\.kept = null;/);
     assert.doesNotMatch(source, /stopAndUnloadAsync\(\)\.catch/);
 });
